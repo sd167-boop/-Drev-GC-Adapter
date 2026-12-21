@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GC Adapter – Dev Console</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --line: #2a2f3a;
+    --text: #e6e8ee; --muted: #8b93a5; --accent: #7c6cff;
+    --ok: #3ccf7a; --bad: #ff5d5d; --warn: #ffb547;
+    --a: #2fbf6b; --b: #e5484d; --xy: #c9ced8; --c: #f5c518; --z: #8f7cff;
+    --red-led: #ff4545; --blue-led: #3d8bff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 14px; padding: 14px 20px;
+           border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+  header { flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: .2px; white-space: nowrap; }
+  .leds { display: flex; gap: 6px; margin-left: 4px; }
+  .led { width: 12px; height: 12px; border-radius: 50%; background: #333; border: 1px solid #000; transition: .08s; }
+  .led.red.on { background: var(--red-led); box-shadow: 0 0 10px var(--red-led); }
+  .led.blue.on { background: var(--blue-led); box-shadow: 0 0 10px var(--blue-led); }
+  .pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--panel2); color: var(--muted); }
+  .pill.ok { background: rgba(60,207,122,.15); color: var(--ok); }
+  .pill.bad { background: rgba(255,93,93,.15); color: var(--bad); }
+  .pill.warn { background: rgba(255,181,71,.15); color: var(--warn); }
+  .spacer { flex: 1; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+           padding: 7px 13px; font: inherit; font-weight: 550; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); }
+  button.active { background: rgba(124,108,255,.2); border-color: var(--accent); }
+  main { display: grid; grid-template-columns: minmax(520px, 1.25fr) 1fr; gap: 16px; padding: 16px 20px 30px; max-width: 1500px; margin: 0 auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .card h2 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-weight: 650; }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .row { display: flex; gap: 16px; }
+  .row > .card { flex: 1; min-width: 0; }
+  .banner { grid-column: 1 / -1; padding: 12px 16px; border-radius: 10px; background: rgba(255,181,71,.1);
+            border: 1px solid rgba(255,181,71,.35); color: var(--warn); display: none; }
+  .banner.show { display: block; }
+
+  /* controller */
+  #pad svg { width: 100%; height: auto; display: block; }
+  .btn-shape { transition: fill .05s, filter .05s; }
+  .pressed { filter: brightness(1.6) drop-shadow(0 0 6px rgba(255,255,255,.7)); }
+  .lbl { font: 700 13px system-ui; fill: #0b0d12; pointer-events: none; text-anchor: middle; dominant-baseline: central; }
+  .disconnected #padsvg { opacity: .35; }
+
+  /* sticks + triggers */
+  .stick { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .stick canvas { width: 200px; height: 200px; background: var(--panel2); border-radius: 10px; }
+  .nums { font: 12px ui-monospace, Consolas, monospace; color: var(--muted); text-align: center; }
+  .nums b { color: var(--text); font-weight: 600; }
+  .trig { margin-bottom: 12px; }
+  .trig .top { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .trig .top b { color: var(--text); font-family: ui-monospace, Consolas, monospace; }
+  .bar { position: relative; height: 22px; background: var(--panel2); border-radius: 6px; overflow: hidden; }
+  .bar .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, #5a4fd6, var(--accent)); }
+  .bar .mark { position: absolute; top: 0; bottom: 0; width: 2px; }
+  .bar .mark.origin { background: var(--muted); }
+  .bar .mark.thresh { background: var(--warn); }
+  .click { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; background: var(--panel2); color: var(--muted); }
+  .click.on { background: var(--ok); color: #06210f; }
+  .legend { font-size: 11px; color: var(--muted); display: flex; gap: 14px; margin-top: 2px; }
+  .legend i { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 4px; }
+
+  /* stats */
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stat { background: var(--panel2); border-radius: 8px; padding: 8px 10px; }
+  .stat .k { font-size: 11px; color: var(--muted); }
+  .stat .v { font: 600 18px ui-monospace, Consolas, monospace; }
+  #spark { width: 100%; height: 60px; display: block; margin-top: 10px; background: var(--panel2); border-radius: 8px; }
+
+  /* raw */
+  table.raw { border-collapse: collapse; width: 100%; font: 12px ui-monospace, Consolas, monospace; }
+  table.raw td, table.raw th { padding: 3px 4px; text-align: center; border-bottom: 1px solid var(--line); }
+  table.raw th { color: var(--muted); font-weight: 500; text-align: left; }
+  .bit { display: inline-block; width: 16px; height: 16px; line-height: 16px; border-radius: 3px; background: var(--panel2); color: var(--muted); font-size: 10px; }
+  .bit.one { background: var(--accent); color: #fff; }
+
+  /* checklist */
+  .checks { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chk { padding: 4px 9px; border-radius: 6px; background: var(--panel2); color: var(--muted); font-size: 12px; font-weight: 600; border: 1px solid transparent; }
+  .chk.done { background: rgba(60,207,122,.15); color: var(--ok); border-color: rgba(60,207,122,.4); }
+  .checkhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .checkhead h2 { margin: 0; }
+  .progress { font-size: 12px; color: var(--muted); }
+
+  /* controls */
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .controls .sep { width: 100%; height: 0; }
+  .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+
+  /* log */
+  #log { height: 170px; overflow: auto; background: #0b0d11; border-radius: 8px; padding: 8px 10px;
+         font: 12px/1.5 ui-monospace, Consolas, monospace; color: #b9c0cf; white-space: pre-wrap; }
+  #log .t { color: #5d6577; }
+  #log .e { color: var(--bad); }
+  #log .s { color: var(--ok); }
+
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body class="disconnected">
+<header>
+  <h1>GC Adapter · Dev Console</h1>
+  <div class="leds" title="What the adapter's LEDs are showing"><div class="led red" id="ledR"></div><div class="led blue" id="ledB"></div></div>
+  <span class="pill" id="linkPill">Not connected</span>
+  <span class="pill" id="padPill">Controller: –</span>
+  <div class="spacer"></div>
+  <button class="primary" id="btnConnect">Connect adapter</button>
+  <button id="btnDemo">Demo</button>
+  <button id="btnDisconnect" disabled>Disconnect</button>
+</header>
+
+<main>
+  <div class="banner" id="banner"></div>
+
+  <div class="col">
+    <div class="card" id="pad">
+      <h2>Controller</h2>
+      <svg id="padsvg" viewBox="0 0 560 360" aria-label="Live controller view">
+        <defs>
+          <linearGradient id="bodyGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#4a4f63"/><stop offset="1" stop-color="#2c303d"/>
+          </linearGradient>
+        </defs>
+        <!-- shoulder buttons -->
+        <rect id="sv-L" class="btn-shape" x="70" y="22" width="130" height="26" rx="12" fill="#6b7087"/>
+        <rect id="sv-Lfill" x="70" y="22" width="0" height="26" rx="12" fill="#a9a0ff" opacity=".55"/>
+        <text class="lbl" x="135" y="35" fill="#fff">L</text>
+        <rect id="sv-R" class="btn-shape" x="360" y="22" width="130" height="26" rx="12" fill="#6b7087"/>
+        <rect id="sv-Rfill" x="360" y="22" width="0" height="26" rx="12" fill="#a9a0ff" opacity=".55"/>
+        <text class="lbl" x="425" y="35">R</text>
+        <rect id="sv-Z" class="btn-shape" x="385" y="54" width="90" height="16" rx="8" fill="var(--z)"/>
+        <text class="lbl" x="430" y="62" style="font-size:11px">Z</text>
+        <!-- body -->
+        <path d="M120 70 C70 70 40 110 38 170 C36 240 50 320 100 335 C140 346 165 300 185 262
+                 C205 236 230 228 280 228 C330 228 355 236 375 262 C395 300 420 346 460 335
+                 C510 320 524 240 522 170 C520 110 490 70 440 70 Z"
+              fill="url(#bodyGrad)" stroke="#1b1e27" stroke-width="3"/>
+        <!-- control stick -->
+        <circle cx="130" cy="150" r="46" fill="#22252f"/>
+        <polygon points="130,108 160,120 172,150 160,180 130,192 100,180 88,150 100,120" fill="#1a1c24" stroke="#3a3f4f"/>
+        <g id="sv-stick"><circle cx="130" cy="150" r="24" fill="#9aa0b4" stroke="#d5d9e5" stroke-width="2"/>
+          <circle cx="130" cy="150" r="14" fill="#828899"/></g>
+        <!-- d-pad -->
+        <g transform="translate(200 250)">
+          <rect x="-11" y="-34" width="22" height="68" rx="4" fill="#1a1c24"/>
+          <rect x="-34" y="-11" width="68" height="22" rx="4" fill="#1a1c24"/>
+          <rect id="sv-DU" class="btn-shape" x="-9" y="-32" width="18" height="21" rx="3" fill="#565b6c"/>
+          <rect id="sv-DD" class="btn-shape" x="-9" y="11" width="18" height="21" rx="3" fill="#565b6c"/>
+          <rect id="sv-DL" class="btn-shape" x="-32" y="-9" width="21" height="18" rx="3" fill="#565b6c"/>
+          <rect id="sv-DR" class="btn-shape" x="11" y="-9" width="21" height="18" rx="3" fill="#565b6c"/>
+        </g>
+        <!-- start -->
+        <circle id="sv-Start" class="btn-shape" cx="280" cy="150" r="11" fill="#8b90a3"/>
+        <text x="280" y="176" text-anchor="middle" fill="#8b93a5" font-size="10" font-weight="600">START</text>
+        <!-- face buttons -->
+        <circle id="sv-A" class="btn-shape" cx="420" cy="150" r="27" fill="var(--a)"/>
+        <text class="lbl" x="420" y="150">A</text>
+        <circle id="sv-B" class="btn-shape" cx="375" cy="182" r="15" fill="var(--b)"/>
+        <text class="lbl" x="375" y="182">B</text>
+        <path id="sv-X" class="btn-shape" d="M455 112 q22 6 22 40 q0 12 -10 12 q-8 0 -9 -12 q-2 -18 -10 -24 q-6 -6 0 -14 q3 -3 7 -2z" fill="var(--xy)"/>
+        <text class="lbl" x="465" y="140">X</text>
+        <path id="sv-Y" class="btn-shape" d="M385 116 q4 -20 40 -20 q12 0 12 9 q0 8 -12 9 q-18 1 -26 9 q-8 6 -12 0 q-3 -3 -2 -7z" fill="var(--xy)"/>
+        <text class="lbl" x="412" y="105">Y</text>
+        <!-- c-stick -->
+        <circle cx="360" cy="250" r="34" fill="#22252f"/>
+        <polygon points="360,222 380,230 388,250 380,270 360,278 340,270 332,250 340,230" fill="#1a1c24" stroke="#3a3f4f"/>
+        <g id="sv-cstick"><circle cx="360" cy="250" r="16" fill="var(--c)" stroke="#fff3b0" stroke-width="2"/>
+          <text class="lbl" x="360" y="250" style="font-size:11px">C</text></g>
+      </svg>
+    </div>
+
+    <div class="row">
+      <div class="card">
+        <h2>Control stick</h2>
+        <div class="stick"><canvas id="cvMain" width="400" height="400"></canvas>
+          <div class="nums" id="numMain">raw <b>–</b> · from center <b>–</b></div></div>
+      </div>
+      <div class="card">
+        <h2>C-stick</h2>
+        <div class="stick"><canvas id="cvC" width="400" height="400"></canvas>
+          <div class="nums" id="numC">raw <b>–</b> · from center <b>–</b></div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Triggers</h2>
+      <div class="trig">
+        <div class="top"><span>L analog <b id="ltVal">–</b></span><span class="click" id="lClick">CLICK</span></div>
+        <div class="bar"><div class="fill" id="ltFill"></div><div class="mark origin" id="ltO"></div><div class="mark thresh" id="ltT"></div></div>
+      </div>
+      <div class="trig">
+        <div class="top"><span>R analog <b id="rtVal">–</b></span><span class="click" id="rClick">CLICK</span></div>
+        <div class="bar"><div class="fill" id="rtFill"></div><div class="mark origin" id="rtO"></div><div class="mark thresh" id="rtT"></div></div>
+      </div>
+      <div class="legend"><span><i style="background:var(--muted)"></i>resting value</span>
+        <span><i style="background:var(--warn)"></i>counts as ZL/ZR in PC mode</span></div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <h2>Signal health</h2>
+      <div class="stats">
+        <div class="stat"><div class="k">Good reads</div><div class="v" id="stOk">–</div></div>
+        <div class="stat"><div class="k">Failed reads</div><div class="v" id="stFail">–</div></div>
+        <div class="stat"><div class="k">Failures (last 1 s)</div><div class="v" id="stRate">–</div></div>
+        <div class="stat"><div class="k">Poll time</div><div class="v" id="stUs">–</div></div>
+        <div class="stat"><div class="k">Updates / s</div><div class="v" id="stHz">–</div></div>
+        <div class="stat"><div class="k">Boots into</div><div class="v" id="stMode">–</div></div>
+      </div>
+      <canvas id="spark" width="800" height="120"></canvas>
+      <p class="hint">Graph: failed reads per second over the last minute. A healthy wire stays at 0. Poll time should be about 330 µs.</p>
+    </div>
+
+    <div class="card">
+      <h2>Tests</h2>
+      <div class="controls">
+        <button id="btnRumble">Rumble: off</button>
+        <button id="btnPulse">Rumble pulse (0.4 s)</button>
+        <div class="sep"></div>
+        <span class="hint" style="margin:0">Boot into:</span>
+        <button id="btnSaveSwitch">Switch (red)</button>
+        <button id="btnSavePC">PC (blue)</button>
+        <div class="sep"></div>
+        <button id="btnExit">Leave dev mode</button>
+        <button class="danger" id="btnBoot">Firmware update mode</button>
+      </div>
+      <p class="hint">"Leave dev mode" restarts the adapter into the mode chosen above. "Firmware update mode" opens the RPI-RP2 drive so you can drag on a new .uf2.</p>
+    </div>
+
+    <div class="card">
+      <div class="checkhead"><h2>Button check</h2>
+        <span><span class="progress" id="chkProg">0 / 0</span> <button id="btnReset" style="padding:3px 9px;margin-left:8px">Reset</button></span></div>
+      <div class="checks" id="checks"></div>
+      <p class="hint">Press every button, click both triggers and push both sticks all the way in all 8 directions. Each item turns green once it has worked.</p>
+    </div>
+
+    <div class="card">
+      <h2>Raw data from the controller</h2>
+      <table class="raw" id="rawTable"></table>
+    </div>
+
+    <div class="card">
+      <h2>Log</h2>
+      <div id="log"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// Constants matching the firmware
+// ---------------------------------------------------------------------------
+const PC_TRIGGER_THRESHOLD = 85;
+const STICK_RANGE = 100;          // GameCube sticks reach about +/-100 from center
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+let port = null, reader = null, keepReading = false, demoTimer = null;
+let last = null;                   // last decoded frame
+let frameCount = 0, hz = 0;
+let prevStats = null, failHistory = new Array(60).fill(0), failLastSec = 0;
+const trails = { main: [], c: [] };
+
+// ---------------------------------------------------------------------------
+// Decoding
+// ---------------------------------------------------------------------------
+function hexBytes(s) { const out = []; for (let i = 0; i + 1 < s.length; i += 2) out.push(parseInt(s.substr(i, 2), 16)); return out; }
+
+function decode(msg) {
+  const r = hexBytes(msg.raw || ""), o = hexBytes(msg.o || "");
+  const b0 = r[0] || 0, b1 = r[1] || 0;
+  return {
+    connected: !!msg.c, raw: r, origin: o, rumble: !!msg.rb,
+    ok: msg.ok | 0, fail: msg.fail | 0, us: msg.us | 0, mode: msg.m || "switch",
+    btn: {
+      A: !!(b0 & 1), B: !!(b0 & 2), X: !!(b0 & 4), Y: !!(b0 & 8), Start: !!(b0 & 16),
+      DL: !!(b1 & 1), DR: !!(b1 & 2), DD: !!(b1 & 4), DU: !!(b1 & 8),
+      Z: !!(b1 & 16), R: !!(b1 & 32), L: !!(b1 & 64),
+    },
+    sx: r[2], sy: r[3], cx: r[4], cy: r[5], lt: r[6], rt: r[7],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+const BUTTON_IDS = ["A", "B", "X", "Y", "Start", "Z", "DU", "DD", "DL", "DR"];
+
+function renderPad(f) {
+  for (const id of BUTTON_IDS) $("sv-" + id).classList.toggle("pressed", f.connected && f.btn[id]);
+  $("sv-L").classList.toggle("pressed", f.connected && f.btn.L);
+  $("sv-R").classList.toggle("pressed", f.connected && f.btn.R);
+  $("sv-Lfill").setAttribute("width", f.connected ? 130 * (f.lt || 0) / 255 : 0);
+  $("sv-Rfill").setAttribute("width", f.connected ? 130 * (f.rt || 0) / 255 : 0);
+  const k = 22 / STICK_RANGE;
+  const mx = f.connected ? (f.sx - f.origin[0]) * k : 0, my = f.connected ? -(f.sy - f.origin[1]) * k : 0;
+  const cx = f.connected ? (f.cx - f.origin[2]) * k * 0.8 : 0, cy = f.connected ? -(f.cy - f.origin[3]) * k * 0.8 : 0;
+  $("sv-stick").setAttribute("transform", `translate(${mx.toFixed(1)} ${my.toFixed(1)})`);
+  $("sv-cstick").setAttribute("transform", `translate(${cx.toFixed(1)} ${cy.toFixed(1)})`);
+}
+
+function drawStick(canvas, x, y, ox, oy, trail, color, connected, reached) {
+  const g = canvas.getContext("2d"), W = canvas.width, H = canvas.height, C = W / 2;
+  const scale = (W * 0.42) / STICK_RANGE;
+  g.clearRect(0, 0, W, H);
+  // grid
+  g.strokeStyle = "#2a2f3a"; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(C, 10); g.lineTo(C, H - 10); g.moveTo(10, C); g.lineTo(W - 10, C); g.stroke();
+  // octagonal gate
+  g.strokeStyle = "#454b5c"; g.lineWidth = 3; g.beginPath();
+  for (let i = 0; i <= 8; i++) {
+    const a = i * Math.PI / 4, rr = STICK_RANGE * scale;
+    const px = C + Math.cos(a) * rr, py = C - Math.sin(a) * rr;
+    i ? g.lineTo(px, py) : g.moveTo(px, py);
+  }
+  g.stroke();
+  // 8 direction targets (filled once reached)
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4, rr = STICK_RANGE * scale;
+    g.beginPath(); g.arc(C + Math.cos(a) * rr, C - Math.sin(a) * rr, 9, 0, Math.PI * 2);
+    g.fillStyle = reached[i] ? "#3ccf7a" : "#2a2f3a"; g.fill();
+  }
+  if (!connected) {
+    g.fillStyle = "#8b93a5"; g.font = "600 26px system-ui"; g.textAlign = "center";
+    g.fillText("no controller", C, C + 9); return;
+  }
+  // trail
+  for (let i = 0; i < trail.length; i++) {
+    const p = trail[i], a = (i + 1) / trail.length;
+    g.fillStyle = color.replace("ALPHA", (a * 0.5).toFixed(2));
+    g.beginPath(); g.arc(C + p[0] * scale, C - p[1] * scale, 4, 0, Math.PI * 2); g.fill();
+  }
+  // current position
+  const dx = x - ox, dy = y - oy;
+  g.strokeStyle = color.replace("ALPHA", "0.6"); g.lineWidth = 3;
+  g.beginPath(); g.moveTo(C, C); g.lineTo(C + dx * scale, C - dy * scale); g.stroke();
+  g.fillStyle = color.replace("ALPHA", "1");
+  g.beginPath(); g.arc(C + dx * scale, C - dy * scale, 14, 0, Math.PI * 2); g.fill();
+  // magnitude ring
+  const mag = Math.hypot(dx, dy);
+  g.fillStyle = "#e6e8ee"; g.font = "600 22px ui-monospace, Consolas, monospace"; g.textAlign = "left";
+  g.fillText(`${Math.round(mag)}`, 14, H - 16);
+}
+
+function setBar(fillId, oId, tId, value, origin) {
+  $(fillId).style.width = (100 * value / 255) + "%";
+  $(oId).style.left = (100 * origin / 255) + "%";
+  $(tId).style.left = (100 * Math.min(255, origin + PC_TRIGGER_THRESHOLD) / 255) + "%";
+}
+
+function renderRaw(f) {
+  const labels = [
+    ["–", "–", "–", "Start", "Y", "X", "B", "A"],
+    ["1", "L", "R", "Z", "Up", "Down", "Right", "Left"],
+  ];
+  const names = ["Buttons 1", "Buttons 2", "Stick X", "Stick Y", "C-stick X", "C-stick Y", "L analog", "R analog"];
+  let html = "<tr><th>Byte</th><th>Hex</th><th>Dec</th><th>Bits (7 → 0)</th></tr>";
+  for (let i = 0; i < 8; i++) {
+    const v = f.raw[i] || 0;
+    let bits = "";
+    for (let b = 7; b >= 0; b--) {
+      const t = i < 2 ? labels[i][7 - b] : "";
+      bits += `<span class="bit ${(v >> b) & 1 ? "one" : ""}" title="${t}">${(v >> b) & 1}</span> `;
+    }
+    html += `<tr><th>${i} · ${names[i]}</th><td>${v.toString(16).padStart(2, "0").toUpperCase()}</td><td>${v}</td><td>${bits}</td></tr>`;
+  }
+  $("rawTable").innerHTML = html;
+}
+
+// ---- Button checklist ------------------------------------------------------
+const CHECK_ITEMS = [
+  ["A", f => f.btn.A], ["B", f => f.btn.B], ["X", f => f.btn.X], ["Y", f => f.btn.Y],
+  ["Start", f => f.btn.Start], ["Z", f => f.btn.Z],
+  ["L click", f => f.btn.L], ["R click", f => f.btn.R],
+  ["L analog full", f => f.lt - f.origin[4] > 150], ["R analog full", f => f.rt - f.origin[5] > 150],
+  ["D-pad ↑", f => f.btn.DU], ["D-pad ↓", f => f.btn.DD], ["D-pad ←", f => f.btn.DL], ["D-pad →", f => f.btn.DR],
+  ["Stick: 8 directions", () => reachedMain.every(Boolean)],
+  ["C-stick: 8 directions", () => reachedC.every(Boolean)],
+  ["Rumble tested", () => rumbleTested],
+];
+let checkDone = new Array(CHECK_ITEMS.length).fill(false);
+let reachedMain = new Array(8).fill(false), reachedC = new Array(8).fill(false);
+let rumbleTested = false;
+
+function buildChecks() {
+  $("checks").innerHTML = CHECK_ITEMS.map((c, i) => `<span class="chk" id="chk${i}">${c[0]}</span>`).join("");
+  updateChecks(null);
+}
+function updateChecks(f) {
+  let n = 0;
+  CHECK_ITEMS.forEach((c, i) => {
+    if (f && f.connected && !checkDone[i] && c[1](f)) checkDone[i] = true;
+    $("chk" + i).classList.toggle("done", checkDone[i]);
+    if (checkDone[i]) n++;
+  });
+  $("chkProg").textContent = `${n} / ${CHECK_ITEMS.length}`;
+}
+function markReach(arr, dx, dy) {
+  const mag = Math.hypot(dx, dy);
+  if (mag < 70) return;
+  let a = Math.atan2(dy, dx); if (a < 0) a += Math.PI * 2;
+  arr[Math.round(a / (Math.PI / 4)) % 8] = true;
+}
+
+// ---- Main frame handler ----------------------------------------------------
+function onFrame(f) {
+  last = f; frameCount++;
+  document.body.classList.toggle("disconnected", !f.connected);
+  $("padPill").textContent = f.connected ? "Controller: connected" : "Controller: not detected";
+  $("padPill").className = "pill " + (f.connected ? "ok" : "bad");
+
+  renderPad(f);
+  if (f.connected) {
+    const dxm = f.sx - f.origin[0], dym = f.sy - f.origin[1], dxc = f.cx - f.origin[2], dyc = f.cy - f.origin[3];
+    trails.main.push([dxm, dym]); trails.c.push([dxc, dyc]);
+    if (trails.main.length > 40) trails.main.shift();
+    if (trails.c.length > 40) trails.c.shift();
+    markReach(reachedMain, dxm, dym); markReach(reachedC, dxc, dyc);
+    $("numMain").innerHTML = `raw <b>${f.sx}, ${f.sy}</b> · from center <b>${dxm >= 0 ? "+" : ""}${dxm}, ${dym >= 0 ? "+" : ""}${dym}</b>`;
+    $("numC").innerHTML = `raw <b>${f.cx}, ${f.cy}</b> · from center <b>${dxc >= 0 ? "+" : ""}${dxc}, ${dyc >= 0 ? "+" : ""}${dyc}</b>`;
+  } else {
+    trails.main.length = 0; trails.c.length = 0;
+    $("numMain").innerHTML = $("numC").innerHTML = "raw <b>–</b> · from center <b>–</b>";
+  }
+  drawStick($("cvMain"), f.sx, f.sy, f.origin[0], f.origin[1], trails.main, "rgba(180,186,205,ALPHA)", f.connected, reachedMain);
+  drawStick($("cvC"), f.cx, f.cy, f.origin[2], f.origin[3], trails.c, "rgba(245,197,24,ALPHA)", f.connected, reachedC);
+
+  setBar("ltFill", "ltO", "ltT", f.connected ? f.lt : 0, f.origin[4] || 0);
+  setBar("rtFill", "rtO", "rtT", f.connected ? f.rt : 0, f.origin[5] || 0);
+  $("ltVal").textContent = f.connected ? f.lt : "–";
+  $("rtVal").textContent = f.connected ? f.rt : "–";
+  $("lClick").classList.toggle("on", f.connected && f.btn.L);
+  $("rClick").classList.toggle("on", f.connected && f.btn.R);
+
+  $("stOk").textContent = f.ok.toLocaleString();
+  $("stFail").textContent = f.fail.toLocaleString();
+  $("stUs").textContent = f.connected ? f.us + " µs" : "–";
+  $("stMode").textContent = f.mode === "pc" ? "PC" : "Switch";
+  $("btnSaveSwitch").classList.toggle("active", f.mode !== "pc");
+  $("btnSavePC").classList.toggle("active", f.mode === "pc");
+  $("btnRumble").textContent = "Rumble: " + (f.rumble ? "ON" : "off");
+  $("btnRumble").classList.toggle("active", f.rumble);
+  if (f.rumble && f.connected) rumbleTested = true;
+
+  renderRaw(f);
+  updateChecks(f);
+}
+
+// once per second: rates, failure graph, LED mirror
+setInterval(() => {
+  hz = frameCount; frameCount = 0;
+  $("stHz").textContent = (port || demoTimer) ? hz : "–";
+  if (last) {
+    const total = last.ok + last.fail;
+    if (prevStats) {
+      const dFail = Math.max(0, last.fail - prevStats.fail), dTot = Math.max(0, total - prevStats.total);
+      failLastSec = dFail;
+      failHistory.push(dFail); failHistory.shift();
+      $("stRate").textContent = dTot ? `${dFail} (${(100 * dFail / dTot).toFixed(1)}%)` : "0";
+      $("stRate").style.color = dFail ? "var(--warn)" : "";
+    }
+    prevStats = { fail: last.fail, total };
+  }
+  drawSpark();
+}, 1000);
+
+// LED mirror: same rules as the firmware's dev mode
+setInterval(() => {
+  const live = port || demoTimer;
+  let r = false, b = false;
+  if (live && last) {
+    if (last.connected) { r = (performance.now() % 1000) < 850; b = true; }  // red-only dev pattern
+    else { const phase = Math.floor(performance.now() / 300) % 2 === 1; r = phase; b = !phase; }
+  }
+  $("ledR").classList.toggle("on", r); $("ledB").classList.toggle("on", b);
+}, 50);
+
+function drawSpark() {
+  const c = $("spark"), g = c.getContext("2d"), W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  const max = Math.max(5, ...failHistory);
+  const bw = W / failHistory.length;
+  failHistory.forEach((v, i) => {
+    const h = (v / max) * (H - 16);
+    g.fillStyle = v ? "#ffb547" : "#2f3542";
+    g.fillRect(i * bw + 1, H - 4 - Math.max(h, 3), bw - 2, Math.max(h, 3));
+  });
+  g.fillStyle = "#8b93a5"; g.font = "18px system-ui"; g.fillText(`max ${max}/s`, 8, 20);
+}
+
+// ---------------------------------------------------------------------------
+// Log
+// ---------------------------------------------------------------------------
+function log(text, cls = "") {
+  const el = $("log"), t = new Date().toLocaleTimeString();
+  const line = document.createElement("div");
+  line.innerHTML = `<span class="t">${t}</span> <span class="${cls}"></span>`;
+  line.lastChild.textContent = text;
+  el.appendChild(line);
+  while (el.childNodes.length > 300) el.removeChild(el.firstChild);
+  el.scrollTop = el.scrollHeight;
+}
+
+// ---------------------------------------------------------------------------
+// Serial connection
+// ---------------------------------------------------------------------------
+function setLink(state) {
+  const p = $("linkPill");
+  if (state === "serial") { p.textContent = "Adapter connected"; p.className = "pill ok"; }
+  else if (state === "demo") { p.textContent = "Demo (simulated)"; p.className = "pill warn"; }
+  else { p.textContent = "Not connected"; p.className = "pill"; }
+  const live = state !== "off";
+  $("btnConnect").disabled = live; $("btnDemo").disabled = live; $("btnDisconnect").disabled = !live;
+  for (const id of ["btnRumble", "btnPulse", "btnSaveSwitch", "btnSavePC", "btnExit", "btnBoot"]) $(id).disabled = !live;
+  if (!live) {
+    last = null; prevStats = null;
+    $("padPill").textContent = "Controller: –"; $("padPill").className = "pill";
+    document.body.classList.add("disconnected");
+  }
+}
+
+async function connect() {
+  if (!("serial" in navigator)) return;
+  try {
+    port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x2E8A }] });
+  } catch (e) {
+    port = null;
+    log("No adapter in dev mode was found.", "e");
+    const b = $("banner");
+    b.innerHTML = "<b>Adapter not found in dev mode.</b> In Switch or PC mode the adapter is a game controller, not a serial port, so the browser can't list it. " +
+      "<b>Hold the adapter's button for 2 seconds</b> until the LED flickers, wait about 2 seconds for it to restart, then click <b>Connect adapter</b> again. " +
+      "In dev mode the red LED stays on with a short dip every second (or blinks evenly if no controller is plugged in).";
+    b.classList.add("show");
+    return;
+  }
+  $("banner").classList.remove("show");
+  try {
+    await port.open({ baudRate: 115200 });
+    await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+  } catch (e) { log("Could not open the port: " + e.message, "e"); port = null; return; }
+  setLink("serial");
+  log("Connected to the adapter.", "s");
+  readLoop();
+}
+
+async function readLoop() {
+  keepReading = true;
+  const dec = new TextDecoder();
+  let buf = "";
+  while (port && port.readable && keepReading) {
+    reader = port.readable.getReader();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+          if (!line) continue;
+          if (line[0] === "@") {
+            try { onFrame(decode(JSON.parse(line.slice(1)))); } catch (e) { log("Bad data line: " + line, "e"); }
+          } else log(line);
+        }
+      }
+    } catch (e) {
+      if (keepReading) log("Connection lost: " + e.message, "e");
+      break;
+    } finally { try { reader.releaseLock(); } catch (_) {} }
+  }
+  await closePort();
+}
+
+async function closePort() {
+  keepReading = false;
+  if (reader) { try { await reader.cancel(); } catch (_) {} reader = null; }
+  if (port) { try { await port.close(); } catch (_) {} port = null; }
+  if (!demoTimer) setLink("off");
+}
+
+async function send(ch, why) {
+  if (demoTimer) { demoCommand(ch); if (why) log(why + " (demo)"); return; }
+  if (!port || !port.writable) return;
+  const w = port.writable.getWriter();
+  try { await w.write(new TextEncoder().encode(ch)); if (why) log(why); }
+  catch (e) { log("Send failed: " + e.message, "e"); }
+  finally { w.releaseLock(); }
+}
+
+if ("serial" in navigator) {
+  navigator.serial.addEventListener("disconnect", (e) => {
+    if (port && e.target === port) { log("Adapter unplugged or restarted.", "e"); closePort(); }
+  });
+} else {
+  const b = $("banner");
+  b.textContent = "This browser can't talk to USB serial devices. Open this page in Google Chrome or Microsoft Edge. You can still try the Demo button here.";
+  b.classList.add("show");
+  $("btnConnect").disabled = true;
+}
+
+// ---------------------------------------------------------------------------
+// Demo mode: simulated controller so the page can be tried without hardware
+// ---------------------------------------------------------------------------
+const demo = { t: 0, ok: 0, fail: 0, rumble: false, mode: "switch", connected: true };
+function demoCommand(ch) {
+  if (ch === "r") demo.rumble = !demo.rumble;
+  if (ch === "1") demo.rumble = true;
+  if (ch === "0") demo.rumble = false;
+  if (ch === "w") demo.mode = "switch";
+  if (ch === "p") demo.mode = "pc";
+  if (ch === "x" || ch === "b") stopDemo();
+}
+function demoTick() {
+  demo.t += 0.02;
+  const t = demo.t;
+  demo.connected = (t % 30) < 26;           // unplug for a few seconds every 30 s
+  if (!demo.connected) demo.fail += 50; else { demo.ok += 50; if (Math.random() < 0.02) demo.fail++; }
+  const btn = (k, period, on) => ((t + k) % period) < on;
+  let b0 = 0, b1 = 0x80;
+  if (btn(0, 3, .4)) b0 |= 1; if (btn(.7, 3.3, .3)) b0 |= 2; if (btn(1.4, 4, .3)) b0 |= 4;
+  if (btn(2, 4.4, .3)) b0 |= 8; if (btn(0, 7, .3)) b0 |= 16;
+  if (btn(.3, 5, .3)) b1 |= 1; if (btn(1.1, 5, .3)) b1 |= 2; if (btn(2.2, 5, .3)) b1 |= 4; if (btn(3.3, 5, .3)) b1 |= 8;
+  if (btn(1, 6, .4)) b1 |= 16;
+  const lt = Math.max(0, Math.round(30 + 200 * Math.max(0, Math.sin(t * 0.9))));
+  const rt = Math.max(0, Math.round(30 + 200 * Math.max(0, Math.sin(t * 0.7 + 2))));
+  if (lt > 225) b1 |= 64; if (rt > 225) b1 |= 32;
+  const sx = Math.round(128 + 98 * Math.cos(t * 1.3)), sy = Math.round(128 + 98 * Math.sin(t * 1.3));
+  const cx = Math.round(128 + 85 * Math.cos(-t * 0.8)), cy = Math.round(128 + 85 * Math.sin(-t * 2.1));
+  const hx = (a) => a.map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0")).join("");
+  const raw = demo.connected ? hx([b0, b1, sx, sy, cx, cy, lt, rt]) : "0000000000000000";
+  onFrame(decode({ c: demo.connected ? 1 : 0, raw, o: hx([128, 128, 128, 128, 30, 30]),
+    rb: demo.rumble ? 1 : 0, ok: demo.ok, fail: demo.fail, us: 332 + Math.round(Math.random() * 4), m: demo.mode }));
+}
+function startDemo() {
+  demoTimer = setInterval(demoTick, 20);
+  setLink("demo"); log("Demo started: simulated controller data.", "s");
+}
+function stopDemo() {
+  clearInterval(demoTimer); demoTimer = null; setLink("off"); log("Demo stopped.");
+}
+
+// ---------------------------------------------------------------------------
+// Buttons
+// ---------------------------------------------------------------------------
+$("btnConnect").onclick = connect;
+$("btnDemo").onclick = startDemo;
+$("btnDisconnect").onclick = () => { if (demoTimer) stopDemo(); else { log("Disconnected."); closePort(); } };
+$("btnRumble").onclick = () => send("r", "Rumble toggled.");
+$("btnPulse").onclick = async () => { await send("1", "Rumble pulse."); setTimeout(() => send("0"), 400); };
+$("btnSaveSwitch").onclick = () => send("w", "Saved: boot into Switch mode.");
+$("btnSavePC").onclick = () => send("p", "Saved: boot into PC mode.");
+$("btnExit").onclick = () => send("x", "Leaving dev mode. The adapter is restarting.");
+$("btnBoot").onclick = () => {
+  if (confirm("Restart the adapter as the RPI-RP2 drive for a firmware update?\n\nThe controller stops working until you copy a .uf2 onto it or unplug it."))
+    send("b", "Firmware update mode: look for the RPI-RP2 drive.");
+};
+$("btnReset").onclick = () => {
+  checkDone.fill(false); reachedMain.fill(false); reachedC.fill(false); rumbleTested = false; updateChecks(last);
+};
+
+// initial paint
+buildChecks();
+setLink("off");
+renderRaw({ raw: [0, 0, 0, 0, 0, 0, 0, 0] });
+drawStick($("cvMain"), 0, 0, 0, 0, [], "", false, reachedMain);
+drawStick($("cvC"), 0, 0, 0, 0, [], "", false, reachedC);
+drawSpark();
+log("Ready. Hold the adapter's button for 2 seconds to put it in dev mode, then click Connect adapter.");
+</script>
+</body>
+</html>

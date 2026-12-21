@@ -1,0 +1,42 @@
+; GameCube "joybus" protocol on one open-drain data line.
+;
+; State machine clock: 4 MHz -> 1 cycle = 0.25 us. One joybus bit = 4 us = 16 cycles.
+;   bit '0' = 3 us low, 1 us high
+;   bit '1' = 1 us low, 3 us high
+;
+; The pin's output value is held at 0. Side-set drives the pin DIRECTION:
+;   side 1 = output  -> line pulled low
+;   side 0 = input   -> line released, external 1k pull-up takes it to 3.3 V
+;
+; Usage (see gc_controller.c):
+;   1. push (number_of_bits - 1)
+;   2. push the command bytes, MSB first, left-aligned in a 32-bit word
+;   The SM sends the bits + a stop bit, then falls straight into receive mode
+;   and autopushes every received byte into the RX FIFO.
+
+.program joybus
+.side_set 1 pindirs
+
+public send:
+    pull block          side 0      ; bit count - 1
+    out y, 32           side 0
+    pull block          side 0      ; data word
+bitloop:
+    out x, 1            side 1 [2]  ; line low, 3 cycles
+    jmp !x do_zero      side 1      ; still low (4 cycles = 1 us)
+    jmp y-- bitloop     side 0 [11] ; '1': high for 12 cycles (3 us)
+    jmp stop_bit        side 0
+do_zero:
+    nop                 side 1 [7]  ; '0': low for 8 more cycles (3 us total)
+    jmp y-- bitloop     side 0 [3]  ; high for 4 cycles (1 us)
+stop_bit:
+    nop                 side 1 [3]  ; stop bit: 1 us low
+
+public receive:
+    wait 1 pin 0        side 0      ; release the line, wait for it to be high
+rx_bit:
+    wait 0 pin 0        side 0      ; falling edge = start of a bit
+    nop                 side 0 [5]  ; wait until ~2 us after the edge
+    in pins, 1          side 0      ; sample: still low = '0', high = '1'
+    wait 1 pin 0        side 0      ; wait for the end of the low pulse
+    jmp rx_bit          side 0

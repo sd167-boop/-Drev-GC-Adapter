@@ -1,0 +1,8 @@
+﻿# Build output
+build/
+firmware/build/
+
+# Editor / OS files
+.vscode/
+.DS_Store
+Thumbs.db
