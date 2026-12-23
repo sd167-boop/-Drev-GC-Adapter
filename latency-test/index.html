@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GC Adapter Latency Test</title>
+<style>
+  :root {
+    --bg: #f4f5f9; --card: #ffffff; --text: #15171e; --muted: #6b7180; --line: #e6e8ef;
+    --mine: #6c4cf5; --mine-soft: rgba(108,76,245,.12);
+    --ref: #0f9d8a; --ref-soft: rgba(15,157,138,.12);
+    --good: #12a150; --warn: #d98a00; --bad: #d93a3a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 28px 24px 48px; }
+  header.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; flex-wrap: wrap; }
+  .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; color: var(--mine); }
+  h1 { margin: 2px 0 0; font-size: 28px; letter-spacing: -.3px; }
+  .sub { color: var(--muted); margin: 4px 0 0; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; font-size: 14px; border-radius: 10px; padding: 9px 15px; cursor: pointer;
+           border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  button:hover:not(:disabled) { border-color: #c9cdd8; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.mine { background: var(--mine); border-color: var(--mine); color: #fff; }
+  button.ref { background: var(--ref); border-color: var(--ref); color: #fff; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px;
+          box-shadow: 0 1px 2px rgba(20,22,30,.04); }
+  .card h2 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: 1.1px; color: var(--muted); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .steps { margin: 0 0 18px; padding: 14px 18px; border-radius: 12px; background: #fff8e6; border: 1px solid #f3dfa6; color: #6a4b00; font-size: 14px; }
+  .steps ol { margin: 6px 0 0; padding-left: 20px; }
+  .banner { display: none; margin-bottom: 18px; padding: 12px 16px; border-radius: 12px; background: #fdecec; border: 1px solid #f3b9b9; color: #8a1f1f; }
+  .banner.show { display: block; }
+
+  /* adapter capture cards */
+  .adapter { position: relative; overflow: hidden; }
+  .adapter::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; }
+  .adapter.mine::before { background: var(--mine); }
+  .adapter.ref::before { background: var(--ref); }
+  .adapter .name { font: 700 19px system-ui; border: 0; padding: 0; width: 100%; background: transparent; color: var(--text); outline: none; }
+  .adapter .name:focus { border-bottom: 2px dashed var(--line); }
+  .adapter .status { color: var(--muted); font-size: 13px; min-height: 20px; margin: 2px 0 12px; }
+  .adapter .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .meter { height: 10px; background: #eef0f5; border-radius: 999px; overflow: hidden; margin-top: 14px; }
+  .meter > div { height: 100%; width: 0; transition: width .1s linear; }
+  .mine .meter > div { background: var(--mine); }
+  .ref .meter > div { background: var(--ref); }
+  .live { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .live b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .countdown { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column;
+               background: rgba(255,255,255,.94); font-weight: 800; font-size: 56px; }
+  .countdown small { font-size: 15px; font-weight: 600; color: var(--muted); }
+  .countdown.show { display: flex; }
+
+  /* report */
+  #report { margin-top: 22px; }
+  .report-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+  .report-title { font-size: 22px; font-weight: 800; margin: 0; letter-spacing: -.2px; }
+  .report-date { color: var(--muted); font-size: 13px; }
+  .verdict { margin: 18px 0 20px; padding: 18px 20px; border-radius: 14px; display: flex; gap: 18px; align-items: center; }
+  .verdict.good { background: rgba(18,161,80,.08); border: 1px solid rgba(18,161,80,.25); }
+  .verdict.warn { background: rgba(217,138,0,.08); border: 1px solid rgba(217,138,0,.3); }
+  .verdict.none { background: #f2f3f7; border: 1px solid var(--line); }
+  .verdict .big { font-size: 40px; font-weight: 800; letter-spacing: -1px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .verdict.good .big { color: var(--good); }
+  .verdict.warn .big { color: var(--warn); }
+  .verdict .what { font-size: 17px; font-weight: 700; }
+  .verdict .why { color: var(--muted); font-size: 14px; }
+
+  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 20px; }
+  .kpi { border-radius: 14px; padding: 16px 18px; }
+  .kpi.mine { background: var(--mine-soft); }
+  .kpi.ref { background: var(--ref-soft); }
+  .kpi .who { font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .kpi .nums { display: flex; gap: 26px; margin-top: 8px; flex-wrap: wrap; }
+  .kpi .n { font-size: 30px; font-weight: 800; letter-spacing: -.5px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .kpi .n small { font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 2px; }
+  .kpi .l { font-size: 12px; color: var(--muted); }
+
+  table.metrics { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 22px; }
+  table.metrics th, table.metrics td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+  table.metrics th:first-child, table.metrics td:first-child { text-align: left; }
+  table.metrics thead th { font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); font-weight: 700; }
+  table.metrics td.hint { color: var(--muted); font-size: 12px; text-align: left; }
+  .win { color: var(--good); font-weight: 700; }
+
+  .charts { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; }
+  .chart-card { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .chart-card h3 { margin: 0; font-size: 14px; }
+  .chart-card p { margin: 2px 0 8px; font-size: 12px; color: var(--muted); }
+  canvas { width: 100%; display: block; }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+  .method { margin-top: 18px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 12px; }
+  .demo-mark { display: none; background: var(--bad); color: #fff; font-weight: 800; font-size: 12px; letter-spacing: 1px;
+               padding: 4px 10px; border-radius: 6px; }
+  .is-demo .demo-mark { display: inline-block; }
+
+  /* screenshot mode */
+  body.shot .no-shot { display: none !important; }
+  body.shot .wrap { max-width: 980px; padding-top: 36px; }
+  body.shot #report { margin-top: 0; }
+  .shot-exit { display: none; position: fixed; right: 16px; top: 16px; z-index: 10; }
+  body.shot .shot-exit { display: block; }
+  @media print { .shot-exit { display: none !important; } }
+
+  @media (max-width: 820px) { .grid2, .kpis, .charts { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<button class="shot-exit" id="btnShotExit">Exit screenshot mode (Esc)</button>
+<div class="wrap">
+  <header class="top no-shot">
+    <div>
+      <div class="eyebrow">drev-gc-adapter</div>
+      <h1>Adapter Latency Test</h1>
+      <p class="sub">Compares how quickly two GameCube adapters deliver fresh controller input to the computer.</p>
+    </div>
+    <div class="toolbar">
+      <button id="btnShot">Screenshot mode</button>
+      <button id="btnExport">Export results</button>
+      <button id="btnDemo">Load demo data</button>
+      <button id="btnClear">Clear</button>
+    </div>
+  </header>
+
+  <div class="banner no-shot" id="banner"></div>
+
+  <div class="steps no-shot">
+    <b>How to run it</b>
+    <ol>
+      <li>Put both adapters in <b>PC mode</b>: the Mayflash switch on <b>PC</b>, and yours on a red double blink.</li>
+      <li>Plug the same GameCube controller into port 1 of the adapter you are testing.</li>
+      <li>Click <b>Connect &amp; test</b>, pick the adapter, and <b>spin the control stick in circles</b> for the full 10 seconds. Keep it moving!</li>
+      <li>Repeat for the other adapter. Results are saved in this browser, so you can swap the controller between runs.</li>
+    </ol>
+  </div>
+
+  <section class="grid2 no-shot">
+    <div class="card adapter mine" id="cardMine">
+      <h2>Adapter A</h2>
+      <input class="name" id="nameMine" value="drev-gc-adapter (DIY)" aria-label="Adapter A name">
+      <div class="status" id="statusMine">Not tested yet.</div>
+      <div class="row"><button class="mine" id="runMine">Connect &amp; test</button><button id="rerunMine" disabled>Run again</button></div>
+      <div class="meter"><div id="meterMine"></div></div>
+      <div class="live"><span>Fresh updates <b id="liveMine">0</b></span><span>Rate now <b id="rateMine">–</b></span></div>
+      <div class="countdown" id="cdMine"><span id="cdMineN">3</span><small>Get ready to spin the stick…</small></div>
+    </div>
+    <div class="card adapter ref" id="cardRef">
+      <h2>Adapter B</h2>
+      <input class="name" id="nameRef" value="Mayflash GameCube Adapter" aria-label="Adapter B name">
+      <div class="status" id="statusRef">Not tested yet.</div>
+      <div class="row"><button class="ref" id="runRef">Connect &amp; test</button><button id="rerunRef" disabled>Run again</button></div>
+      <div class="meter"><div id="meterRef"></div></div>
+      <div class="live"><span>Fresh updates <b id="liveRef">0</b></span><span>Rate now <b id="rateRef">–</b></span></div>
+      <div class="countdown" id="cdRef"><span id="cdRefN">3</span><small>Get ready to spin the stick…</small></div>
+    </div>
+  </section>
+
+  <!-- ===================== REPORT (screenshot this) ===================== -->
+  <section class="card" id="report">
+    <div class="report-head">
+      <div>
+        <div class="eyebrow">Latency report</div>
+        <p class="report-title">GameCube adapter input latency</p>
+        <div class="report-date" id="repDate">Run both tests to fill in this report.</div>
+      </div>
+      <span class="demo-mark">DEMO DATA · NOT A REAL MEASUREMENT</span>
+    </div>
+
+    <div class="verdict none" id="verdict">
+      <div class="big" id="vBig">–</div>
+      <div><div class="what" id="vWhat">Waiting for results</div>
+        <div class="why" id="vWhy">Test both adapters to compare them.</div></div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi mine"><div class="who"><span class="dot" style="background:var(--mine)"></span><span id="kNameMine">Adapter A</span></div>
+        <div class="nums">
+          <div><div class="n" id="kDelayMine">–</div><div class="l">avg added delay</div></div>
+          <div><div class="n" id="kRateMine">–</div><div class="l">fresh updates / s</div></div>
+          <div><div class="n" id="kJitMine">–</div><div class="l">jitter (std dev)</div></div>
+        </div></div>
+      <div class="kpi ref"><div class="who"><span class="dot" style="background:var(--ref)"></span><span id="kNameRef">Adapter B</span></div>
+        <div class="nums">
+          <div><div class="n" id="kDelayRef">–</div><div class="l">avg added delay</div></div>
+          <div><div class="n" id="kRateRef">–</div><div class="l">fresh updates / s</div></div>
+          <div><div class="n" id="kJitRef">–</div><div class="l">jitter (std dev)</div></div>
+        </div></div>
+    </div>
+
+    <table class="metrics" id="metrics"></table>
+
+    <div class="charts">
+      <div class="chart-card">
+        <h3>Time between fresh updates</h3>
+        <p>How often new controller data arrived. Taller, narrower peaks further left are better.</p>
+        <canvas id="histo" height="260"></canvas>
+        <div class="legend"><span><span class="dot" style="background:var(--mine)"></span> <span id="lgMine">A</span></span>
+          <span><span class="dot" style="background:var(--ref)"></span> <span id="lgRef">B</span></span></div>
+      </div>
+      <div class="chart-card">
+        <h3>Added delay</h3>
+        <p>Average and worst case. Lower is better.</p>
+        <canvas id="bars" height="260"></canvas>
+      </div>
+    </div>
+
+    <div class="method">
+      <b>Method.</b> Both adapters were tested in PC (USB gamepad) mode with the same controller, read by Chrome's WebHID at full report rate.
+      The control stick was spun continuously for 10 s, so every new controller sample changes the report.
+      "Fresh updates" counts reports whose data changed. <b>Avg added delay</b> is the expected wait from a random input to the next fresh update
+      (Σt² ÷ 2Σt over the update intervals). <b>Worst case</b> is the longest gap. It doesn't include the controller's own
+      sampling, the game's frame timing or the display, which are the same for both adapters.
+    </div>
+  </section>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const RUN_MS = 10000;          // capture length
+const IDLE_GAP_MS = 100;       // gaps longer than this mean the stick stopped moving; ignored
+const STORE_KEY = "gcLatencyResults.v1";
+
+let results = { mine: null, ref: null };
+let isDemo = false;
+const devices = { mine: null, ref: null };
+
+// ---------------------------------------------------------------------------
+// Statistics
+// ---------------------------------------------------------------------------
+function stats(arr) {
+  const n = arr.length;
+  if (!n) return null;
+  const s = Float64Array.from(arr).sort();
+  let sum = 0, sumSq = 0;
+  for (const v of arr) { sum += v; sumSq += v * v; }
+  const mean = sum / n;
+  let varSum = 0;
+  for (const v of arr) varSum += (v - mean) ** 2;
+  const q = (p) => s[Math.min(n - 1, Math.floor(p * (n - 1)))];
+  return { n, mean, sd: Math.sqrt(varSum / n), min: s[0], p50: q(0.5), p99: q(0.99), max: s[n - 1],
+           expected: sumSq / (2 * sum) };   // expected wait for an input at a random moment
+}
+
+function analyse(capture, name, info) {
+  // A Mayflash in PC mode can send one report ID per port: use the one with the most changes.
+  let best = null;
+  for (const [, c] of capture.byId) if (!best || c.changes.length > best.changes.length) best = c;
+  if (!best || best.changes.length < 20) return { error: "Too few changes. Keep spinning the stick for the whole test." };
+  const fresh = [], usb = [];
+  let idleGaps = 0;
+  for (let i = 1; i < best.changes.length; i++) {
+    const d = best.changes[i] - best.changes[i - 1];
+    if (d > IDLE_GAP_MS) idleGaps++; else fresh.push(d);
+  }
+  for (let i = 1; i < best.all.length; i++) {
+    const d = best.all[i] - best.all[i - 1];
+    if (d <= IDLE_GAP_MS) usb.push(d);
+  }
+  const f = stats(fresh), u = stats(usb);
+  return {
+    name, device: info, date: new Date().toISOString(), durationMs: capture.duration,
+    usbReports: best.all.length, freshCount: best.changes.length, idleGaps,
+    usb: u, fresh: f, freshRate: 1000 / f.mean, usbRate: u ? 1000 / u.mean : 0,
+    intervals: fresh.slice(0, 20000).map((v) => Math.round(v * 1000) / 1000),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Capture with WebHID
+// ---------------------------------------------------------------------------
+async function pickDevice(slot) {
+  if (devices[slot] && devices[slot].opened) return devices[slot];
+  const list = await navigator.hid.requestDevice({ filters: [] });
+  if (!list.length) throw new Error("No adapter chosen.");
+  const dev = list[0];
+  if (!dev.opened) await dev.open();
+  devices[slot] = dev;
+  return dev;
+}
+
+function sameBytes(a, b) {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+async function runTest(slot) {
+  const S = slot === "mine" ? "Mine" : "Ref";
+  const status = $("status" + S);
+  let dev;
+  try { dev = await pickDevice(slot); }
+  catch (e) { status.textContent = e.message || "Could not open the adapter."; return; }
+
+  status.textContent = `Connected: ${dev.productName || "HID device"} (${hex4(dev.vendorId)}:${hex4(dev.productId)})`;
+  setRunning(true);
+
+  // countdown
+  const cd = $("cd" + S), cdn = $("cd" + S + "N");
+  cd.classList.add("show");
+  for (let i = 3; i > 0; i--) { cdn.textContent = i; await sleep(1000); }
+  cdn.textContent = "SPIN!";
+  await sleep(400);
+  cd.classList.remove("show");
+
+  const capture = { byId: new Map(), duration: RUN_MS };
+  let freshTotal = 0, recent = [];
+  const onReport = (e) => {
+    const t = e.timeStamp || performance.now();
+    const bytes = new Uint8Array(e.data.buffer.slice(e.data.byteOffset, e.data.byteOffset + e.data.byteLength));
+    let c = capture.byId.get(e.reportId);
+    if (!c) { c = { all: [], changes: [], last: null }; capture.byId.set(e.reportId, c); }
+    c.all.push(t);
+    if (!sameBytes(c.last, bytes)) { c.changes.push(t); c.last = bytes; freshTotal++; recent.push(t); }
+  };
+  dev.addEventListener("inputreport", onReport);
+
+  const t0 = performance.now();
+  await new Promise((resolve) => {
+    const tick = () => {
+      const el = performance.now() - t0;
+      $("meter" + S).style.width = Math.min(100, (100 * el) / RUN_MS) + "%";
+      const now = performance.now();
+      recent = recent.filter((x) => now - x < 1000);
+      $("live" + S).textContent = freshTotal.toLocaleString();
+      $("rate" + S).textContent = recent.length ? recent.length + " /s" : "–";
+      if (el >= RUN_MS) resolve(); else requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  dev.removeEventListener("inputreport", onReport);
+  setRunning(false);
+
+  const info = { product: dev.productName, vid: hex4(dev.vendorId), pid: hex4(dev.productId) };
+  const r = analyse(capture, $("name" + S).value, info);
+  if (r.error) { status.textContent = r.error; return; }
+  if (isDemo) { isDemo = false; results = { mine: null, ref: null }; }
+  results[slot] = r;
+  save();
+  status.textContent = `Done: ${r.freshCount.toLocaleString()} fresh updates · ${fmt(r.fresh.expected)} ms avg added delay`;
+  $("rerun" + S).disabled = false;
+  render();
+}
+
+function setRunning(on) {
+  for (const id of ["runMine", "runRef", "rerunMine", "rerunRef", "btnDemo", "btnClear"]) $(id).disabled = on;
+  if (!on) { $("rerunMine").disabled = !devices.mine; $("rerunRef").disabled = !devices.ref; }
+}
+
+// ---------------------------------------------------------------------------
+// Report rendering
+// ---------------------------------------------------------------------------
+const fmt = (v, d = 2) => (v == null || !isFinite(v) ? "–" : v.toFixed(d));
+const hex4 = (v) => (v ?? 0).toString(16).padStart(4, "0").toUpperCase();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function render() {
+  const m = results.mine, r = results.ref;
+  document.body.classList.toggle("is-demo", isDemo);
+  const nameM = m?.name || $("nameMine").value, nameR = r?.name || $("nameRef").value;
+  $("kNameMine").textContent = $("lgMine").textContent = nameM;
+  $("kNameRef").textContent = $("lgRef").textContent = nameR;
+
+  const dates = [m, r].filter(Boolean).map((x) => new Date(x.date));
+  $("repDate").textContent = dates.length
+    ? "Measured " + new Date(Math.max(...dates)).toLocaleString([], { dateStyle: "long", timeStyle: "short" }) + " · Chrome WebHID · PC mode · 10 s stick-spin test"
+    : "Run both tests to fill in this report.";
+
+  const setK = (S, x) => {
+    $("kDelay" + S).innerHTML = x ? `${fmt(x.fresh.expected)}<small>ms</small>` : "–";
+    $("kRate" + S).innerHTML = x ? `${Math.round(x.freshRate)}<small>Hz</small>` : "–";
+    $("kJit" + S).innerHTML = x ? `${fmt(x.fresh.sd)}<small>ms</small>` : "–";
+  };
+  setK("Mine", m); setK("Ref", r);
+
+  // verdict
+  const v = $("verdict");
+  if (m && r) {
+    const diff = m.fresh.expected - r.fresh.expected;
+    const ad = Math.abs(diff);
+    const frame = 1000 / 60;
+    v.className = "verdict " + (diff <= 1 ? "good" : "warn");
+    $("vBig").textContent = (diff <= 0 ? "−" : "+") + fmt(ad) + " ms";
+    if (ad < 0.5) {
+      $("vWhat").textContent = "No meaningful difference";
+      $("vWhy").textContent = `${nameM} and ${nameR} add practically the same delay (difference under half a millisecond).`;
+    } else if (diff < 0) {
+      $("vWhat").textContent = `${nameM} is faster on average`;
+      $("vWhy").textContent = `It delivers new input ${fmt(ad)} ms sooner on average, which is ${fmt((100 * ad) / frame, 0)}% of one 60 fps frame (16.7 ms).`;
+    } else {
+      $("vWhat").textContent = `${nameM} is slower on average`;
+      $("vWhy").textContent = `It adds ${fmt(ad)} ms more than ${nameR}, which is ${fmt((100 * ad) / frame, 0)}% of one 60 fps frame (16.7 ms).` + (ad <= 1 ? " That's well under what a player can feel." : "");
+    }
+  } else {
+    v.className = "verdict none";
+    $("vBig").textContent = "–";
+    $("vWhat").textContent = m || r ? "One adapter tested" : "Waiting for results";
+    $("vWhy").textContent = m || r ? "Test the other adapter to see the comparison." : "Test both adapters to compare them.";
+  }
+
+  // table
+  const rows = [
+    ["Avg added delay", (x) => x.fresh.expected, "ms", "lower", "Expected wait from an input to the next fresh update"],
+    ["Worst-case gap", (x) => x.fresh.max, "ms", "lower", "Longest time without fresh data"],
+    ["99th percentile gap", (x) => x.fresh.p99, "ms", "lower", "99% of updates arrived at least this fast"],
+    ["Fresh update rate", (x) => x.freshRate, "Hz", "higher", "New controller samples per second"],
+    ["Median update interval", (x) => x.fresh.p50, "ms", "lower", ""],
+    ["Jitter (std dev)", (x) => x.fresh.sd, "ms", "lower", "How steady the timing is"],
+    ["USB report rate", (x) => x.usbRate, "Hz", "higher", "All reports, including repeats"],
+    ["Fresh updates captured", (x) => x.freshCount, "", "none", ""],
+  ];
+  let html = `<thead><tr><th>Metric</th><th style="color:var(--mine)">${esc(nameM)}</th><th style="color:var(--ref)">${esc(nameR)}</th><th></th></tr></thead><tbody>`;
+  for (const [label, get, unit, better, hint] of rows) {
+    const a = m ? get(m) : null, b = r ? get(r) : null;
+    let wa = "", wb = "";
+    if (a != null && b != null && better !== "none" && Math.abs(a - b) > 1e-9) {
+      const aWins = better === "lower" ? a < b : a > b;
+      if (aWins) wa = "win"; else wb = "win";
+    }
+    const show = (v) => v == null ? "–" : unit === "Hz" ? Math.round(v).toLocaleString() + " Hz" : unit === "ms" ? fmt(v) + " ms" : v.toLocaleString();
+    html += `<tr><td>${label}</td><td class="${wa}">${show(a)}</td><td class="${wb}">${show(b)}</td><td class="hint">${hint}</td></tr>`;
+  }
+  $("metrics").innerHTML = html + "</tbody>";
+
+  drawHisto(); drawBars();
+}
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+function setupCanvas(c) {
+  const dpr = Math.max(2, window.devicePixelRatio || 1);
+  if (!c.dataset.h) c.dataset.h = c.getAttribute("height");  // remember the design height once
+  const w = c.clientWidth, h = c.dataset.h | 0;
+  c.width = w * dpr; c.height = h * dpr; c.style.height = h + "px";
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { g, w, h };
+}
+
+function drawHisto() {
+  const { g, w, h } = setupCanvas($("histo"));
+  const sets = [[results.mine, css("--mine")], [results.ref, css("--ref")]].filter((s) => s[0]);
+  const padL = 40, padB = 28, padT = 8, padR = 8;
+  g.font = "12px system-ui"; g.fillStyle = css("--muted");
+  if (!sets.length) { g.textAlign = "center"; g.fillText("No data yet", w / 2, h / 2); return; }
+  const hi = Math.max(2, ...sets.map((s) => s[0].fresh.p99)) * 1.35;
+  const bins = 60, bw = hi / bins;
+  const hists = sets.map(([x]) => {
+    const b = new Array(bins).fill(0);
+    for (const v of x.intervals) { const i = Math.floor(v / bw); if (i >= 0 && i < bins) b[i]++; }
+    return b.map((c) => c / x.intervals.length);
+  });
+  const maxY = Math.max(...hists.flat(), 0.01);
+  const X = (v) => padL + (v / hi) * (w - padL - padR), Y = (p) => h - padB - (p / maxY) * (h - padB - padT);
+  // axes + grid
+  g.strokeStyle = css("--line"); g.lineWidth = 1; g.textAlign = "center";
+  const step = niceStep(hi / 6);
+  for (let t = 0; t <= hi + 1e-9; t += step) {
+    g.beginPath(); g.moveTo(X(t), padT); g.lineTo(X(t), h - padB); g.stroke();
+    g.fillText(t.toFixed(step < 1 ? 1 : 0) + " ms", X(t), h - 9);
+  }
+  g.textAlign = "right";
+  for (let k = 0; k <= 4; k++) {
+    const p = (maxY * k) / 4;
+    g.fillText(Math.round(p * 100) + "%", padL - 6, Y(p) + 4);
+  }
+  // bars
+  hists.forEach((b, si) => {
+    g.fillStyle = sets[si][1]; g.globalAlpha = 0.55;
+    const off = sets.length > 1 ? si * 0.5 : 0, wid = sets.length > 1 ? 0.5 : 0.9;
+    b.forEach((p, i) => { if (p > 0) { const x0 = X(i * bw + off * bw), x1 = X(i * bw + (off + wid) * bw); g.fillRect(x0, Y(p), Math.max(1, x1 - x0), h - padB - Y(p)); } });
+    g.globalAlpha = 1;
+  });
+}
+
+function drawBars() {
+  const { g, w, h } = setupCanvas($("bars"));
+  const sets = [[results.mine, css("--mine")], [results.ref, css("--ref")]].filter((s) => s[0]);
+  g.font = "12px system-ui"; g.fillStyle = css("--muted");
+  if (!sets.length) { g.textAlign = "center"; g.fillText("No data yet", w / 2, h / 2); return; }
+  const groups = [["Avg added delay", (x) => x.fresh.expected], ["Worst case", (x) => x.fresh.max]];
+  const hi = Math.max(...sets.flatMap(([x]) => groups.map(([, f]) => f(x)))) * 1.25;
+  const padL = 10, padR = 10, padT = 10, labelH = 22, rowH = (h - padT) / groups.length;
+  groups.forEach(([label, f], gi) => {
+    const y0 = padT + gi * rowH;
+    g.fillStyle = css("--text"); g.font = "600 13px system-ui"; g.textAlign = "left";
+    g.fillText(label, padL, y0 + 14);
+    const barH = Math.min(30, (rowH - labelH - 14) / sets.length - 6);
+    sets.forEach(([x, col], si) => {
+      const v = f(x), y = y0 + labelH + si * (barH + 8);
+      const bwid = ((w - padL - padR - 70) * v) / hi;
+      g.fillStyle = col; roundRect(g, padL, y, Math.max(3, bwid), barH, 6); g.fill();
+      g.fillStyle = css("--text"); g.font = "700 13px system-ui";
+      g.fillText(fmt(v) + " ms", padL + Math.max(3, bwid) + 8, y + barH / 2 + 5);
+    });
+  });
+}
+
+function roundRect(g, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+function niceStep(raw) {
+  const p = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p;
+  return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * p;
+}
+
+// ---------------------------------------------------------------------------
+// Save / load / export / demo
+// ---------------------------------------------------------------------------
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ results, isDemo, names: { mine: $("nameMine").value, ref: $("nameRef").value } })); } catch (_) {}
+}
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+    if (!s) return;
+    results = s.results || results; isDemo = !!s.isDemo;
+    if (s.names) { $("nameMine").value = s.names.mine; $("nameRef").value = s.names.ref; }
+    for (const [slot, S] of [["mine", "Mine"], ["ref", "Ref"]]) {
+      const r = results[slot];
+      if (r) $("status" + S).textContent = `Saved result: ${r.freshCount.toLocaleString()} fresh updates · ${fmt(r.fresh.expected)} ms avg added delay` + (isDemo ? " (demo)" : "");
+    }
+  } catch (_) {}
+}
+
+function makeDemo(name, meanMs, jitterMs, usbHz) {
+  const intervals = [];
+  let total = 0;
+  while (total < RUN_MS) {
+    let v = meanMs + (Math.random() + Math.random() + Math.random() - 1.5) * jitterMs * 2;
+    if (Math.random() < 0.002) v += meanMs * 2;   // an occasional late update
+    v = Math.max(0.2, v); intervals.push(v); total += v;
+  }
+  const f = stats(intervals);
+  return { name, device: { product: "Simulated", vid: "0000", pid: "0000" }, date: new Date().toISOString(), durationMs: RUN_MS,
+           usbReports: Math.round((usbHz * RUN_MS) / 1000), freshCount: intervals.length + 1, idleGaps: 0,
+           usb: stats([1000 / usbHz]), fresh: f, freshRate: 1000 / f.mean, usbRate: usbHz,
+           intervals: intervals.map((v) => Math.round(v * 1000) / 1000) };
+}
+
+$("btnDemo").onclick = () => {
+  isDemo = true;
+  results = { mine: makeDemo($("nameMine").value, 1.0, 0.08, 1000), ref: makeDemo($("nameRef").value, 2.0, 0.25, 500) };
+  $("statusMine").textContent = $("statusRef").textContent = "Demo data loaded. Not a real measurement.";
+  save(); render();
+};
+$("btnClear").onclick = () => {
+  if (!confirm("Clear both saved results?")) return;
+  results = { mine: null, ref: null }; isDemo = false; save();
+  $("statusMine").textContent = $("statusRef").textContent = "Not tested yet.";
+  render();
+};
+$("btnExport").onclick = () => {
+  const blob = new Blob([JSON.stringify({ results, isDemo }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "gc-adapter-latency-" + new Date().toISOString().slice(0, 10) + ".json";
+  a.click(); URL.revokeObjectURL(a.href);
+};
+$("btnShot").onclick = () => { document.body.classList.add("shot"); render(); window.scrollTo(0, 0); };
+$("btnShotExit").onclick = () => { document.body.classList.remove("shot"); render(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("shot")) $("btnShotExit").click(); });
+
+$("runMine").onclick = () => runTest("mine");
+$("runRef").onclick = () => runTest("ref");
+$("rerunMine").onclick = () => runTest("mine");
+$("rerunRef").onclick = () => runTest("ref");
+for (const id of ["nameMine", "nameRef"]) $(id).addEventListener("input", () => {
+  const slot = id === "nameMine" ? "mine" : "ref";
+  if (results[slot]) results[slot].name = $(id).value;
+  save(); render();
+});
+window.addEventListener("resize", () => { drawHisto(); drawBars(); });
+
+if (!("hid" in navigator)) {
+  const b = $("banner");
+  b.innerHTML = "<b>This browser can't read USB controllers directly.</b> Open this page in <b>Google Chrome</b> or <b>Microsoft Edge</b>. You can still look around with <b>Load demo data</b>.";
+  b.classList.add("show");
+  $("runMine").disabled = $("runRef").disabled = true;
+}
+
+load();
+render();
+</script>
+</body>
+</html>
