@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stick Calibrator · drev-gc-adapter</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #e8e7ee; --card: #fbfbfd; --ink: #1e1b33; --muted: #625e78; --rule: #d6d3e0; --soft: #efedf5;
+  --indigo: #54489c; --indigo-d: #3d3379; --amber: #c96f0a; --green: #0d7f68; --red: #bb2f3c;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink);
+  font: 15px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; padding-bottom: 84px; }
+h1, h2, h3 { margin: 0; font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.01em; }
+p { margin: 0; }
+button { font: inherit; font-weight: 600; min-height: 40px; padding: 0 16px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--rule); background: var(--card); color: var(--ink); white-space: nowrap; }
+button:hover:not(:disabled) { border-color: var(--indigo); }
+button:focus-visible, input:focus-visible { outline: 3px solid #a79ee0; outline-offset: 2px; }
+button:disabled { opacity: .45; cursor: default; }
+button.main { background: var(--indigo); border-color: var(--indigo); color: #fff; }
+button.main:hover:not(:disabled) { background: var(--indigo-d); }
+button.link { border: 0; background: none; padding: 0 6px; color: var(--indigo); min-height: 32px; }
+
+header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 16px clamp(16px, 3vw, 36px); max-width: 1440px; margin: 0 auto; }
+header h1 { font-size: 21px; margin-right: auto; }
+.status { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+.status i { width: 9px; height: 9px; border-radius: 50%; background: #a9a5ba; }
+.status.ok i { background: var(--green); } .status.demo i, .status.wait i { background: var(--amber); }
+
+main { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(360px, 1fr); gap: 20px; padding: 0 clamp(16px, 3vw, 36px); max-width: 1440px; margin: 0 auto; align-items: start; }
+.card { background: var(--card); border-radius: 18px; padding: 20px 22px; }
+.left { display: grid; gap: 20px; }
+.stage { position: relative; }
+.stage svg { display: block; width: 100%; height: auto; max-height: 47vh; margin: 0 auto; }
+.notice { background: #fff4dd; border-radius: 12px; padding: 12px 16px; margin: 0 auto 16px; width: calc(100% - 2 * clamp(16px, 3vw, 36px)); max-width: 1368px; }
+.notice button { margin: 8px 8px 0 0; }
+
+/* controller */
+.press { transition: filter .06s, transform .06s; transform-box: fill-box; transform-origin: center; }
+.press.on { filter: brightness(1.28) saturate(1.25) drop-shadow(0 0 7px rgba(255,255,255,.9)); transform: scale(.94); }
+.glyph { font: 700 20px "Segoe UI Variable Display", "Segoe UI", sans-serif; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.demo-on .grab { cursor: grab; } .demo-on .grab:active { cursor: grabbing; }
+
+/* tabs + tuning */
+.tabs { display: grid; grid-template-columns: 1fr 1fr; background: var(--soft); border-radius: 12px; padding: 4px; margin-bottom: 14px; }
+.tabs button { border: 0; background: none; color: var(--muted); min-height: 38px; }
+.tabs button[aria-selected=true] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(30,27,51,.16); }
+.plotrow { display: grid; grid-template-columns: minmax(0, 230px) minmax(0, 1fr); gap: 18px; align-items: center; }
+canvas { display: block; width: 100%; }
+#plot, #wplot { aspect-ratio: 1; touch-action: none; }
+.read { display: grid; gap: 10px; font-variant-numeric: tabular-nums; }
+.read div { display: grid; }
+.read small { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 7px; }
+.read b { font-size: 21px; font-weight: 600; }
+.key { width: 11px; height: 11px; border-radius: 50%; border: 2.5px solid var(--amber); }
+.key.game { background: var(--indigo); border-color: var(--indigo); }
+.row { border-top: 1px solid var(--rule); padding: 15px 0; }
+.row:first-of-type { margin-top: 16px; }
+.row:last-child { padding-bottom: 0; }
+.rowhead { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.rowhead h3 { font-size: 16px; margin-right: auto; }
+.row p { color: var(--muted); font-size: 14px; }
+.sl { display: grid; grid-template-columns: 74px minmax(0, 1fr) 54px; gap: 12px; align-items: center; margin-top: 10px; font-size: 14px; }
+.sl output { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; accent-color: var(--indigo); height: 24px; margin: 0; }
+.off .sl { opacity: .45; }
+.sw { appearance: none; width: 44px; height: 26px; border-radius: 13px; background: #b9b5c9; position: relative; cursor: pointer; margin: 0; flex: none; transition: background .15s; }
+.sw::after { content: ""; position: absolute; inset: 3px auto 3px 3px; width: 20px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.sw:checked { background: var(--indigo); } .sw:checked::after { transform: translateX(18px); }
+
+/* trace */
+.tracehead { display: flex; align-items: baseline; gap: 6px 18px; flex-wrap: wrap; margin-bottom: 10px; }
+.tracehead h2 { font-size: 17px; margin-right: auto; }
+.tracehead span { font-size: 13px; color: var(--muted); display: inline-flex; gap: 7px; align-items: center; }
+.tracehead span i { width: 18px; height: 3px; border-radius: 2px; background: #e9a04f; height: 6px; }
+.tracehead span i.game { background: var(--indigo); height: 3px; }
+#trace { height: 150px; }
+#verdict { margin-top: 10px; min-height: 22px; }
+
+/* guided calibration */
+.wiz h2 { font-size: 27px; margin: 6px 0 6px; line-height: 1.15; }
+.wiz .step { color: var(--muted); font-size: 14px; }
+.wiz .say { font-size: 16px; min-height: 46px; }
+.wiz .err { color: var(--red); font-weight: 600; min-height: 22px; margin-top: 6px; }
+#wplot { max-width: 330px; margin: 10px auto 14px; }
+.bar { height: 8px; border-radius: 4px; background: var(--soft); overflow: hidden; margin-bottom: 18px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--indigo); border-radius: 4px; }
+.sum { display: grid; grid-template-columns: 1fr auto auto; margin: 16px 0 20px; font-variant-numeric: tabular-nums; }
+.sum > :not(:nth-child(3n+1)) { padding-left: 26px !important; }
+.sum > * { padding: 11px 0; border-top: 1px solid var(--rule); }
+.sum .h { border: 0; color: var(--muted); font-size: 13px; padding: 0 0 6px; }
+.sum b { text-align: right; } .sum .n { text-align: right; color: var(--muted); }
+.sum b.good { color: var(--green); }
+.acts { display: flex; gap: 10px; flex-wrap: wrap; }
+
+.savebar { position: fixed; inset: auto 0 0; background: var(--ink); color: #fff; }
+.savebar > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; max-width: 1440px; margin: 0 auto; padding: 12px clamp(16px, 3vw, 36px); }
+.savebar p { margin-right: auto; }
+.savebar button { background: transparent; color: #fff; border-color: #6a6589; }
+.savebar button.main { background: #fff; border-color: #fff; color: var(--ink); }
+.savebar button.main:hover:not(:disabled) { background: #dcd7f5; }
+@media (max-width: 980px) { main { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 460px) { .plotrow { grid-template-columns: minmax(0, 1fr); } #plot { max-width: 260px; margin: auto; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Stick Calibrator</h1>
+  <span class="status" id="status" role="status"><i></i><span>Not connected</span></span>
+  <button id="btnDemo">Try the demo</button>
+  <button id="btnConnect" class="main">Connect adapter</button>
+</header>
+<div class="notice" id="notice" role="alert" hidden></div>
+
+<main>
+  <div class="left">
+    <section class="card stage" aria-label="Live controller">
+      <svg id="pad" viewBox="0 0 720 500" role="img" aria-label="GameCube controller showing your live inputs">
+        <defs>
+          <linearGradient id="gBody" gradientUnits="userSpaceOnUse" x1="0" y1="60" x2="0" y2="480">
+            <stop offset="0" stop-color="#7467c4"/><stop offset=".45" stop-color="#574aa3"/><stop offset="1" stop-color="#3c3179"/></linearGradient>
+          <radialGradient id="gLobe" cx=".4" cy=".25" r=".85"><stop offset="0" stop-color="#fff" stop-opacity=".26"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></radialGradient>
+          <radialGradient id="gWell"><stop offset=".55" stop-color="#17132e"/><stop offset="1" stop-color="#2b2353"/></radialGradient>
+          <radialGradient id="gCap" cx=".4" cy=".32" r=".75"><stop offset="0" stop-color="#f2f1f5"/><stop offset="1" stop-color="#a5a2b1"/></radialGradient>
+          <radialGradient id="gC" cx=".4" cy=".3" r=".8"><stop offset="0" stop-color="#ffe273"/><stop offset="1" stop-color="#e5a50b"/></radialGradient>
+          <radialGradient id="gA" cx=".4" cy=".3" r=".8"><stop offset="0" stop-color="#3fd3b0"/><stop offset="1" stop-color="#0c8a70"/></radialGradient>
+          <radialGradient id="gB" cx=".4" cy=".3" r=".8"><stop offset="0" stop-color="#f4707a"/><stop offset="1" stop-color="#bb2433"/></radialGradient>
+          <linearGradient id="gGrey" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6e4ec"/><stop offset="1" stop-color="#aeabba"/></linearGradient>
+          <linearGradient id="gZ" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5c6fd6"/><stop offset="1" stop-color="#2f3d96"/></linearGradient>
+          <clipPath id="cL"><path d="M92 112 C92 58 132 34 178 34 C222 34 246 56 250 96 L250 120 L92 120Z"/></clipPath>
+          <clipPath id="cR"><path d="M628 112 C628 58 588 34 542 34 C498 34 474 56 470 96 L470 120 L628 120Z"/></clipPath>
+          <g id="shape">
+            <circle cx="172" cy="190" r="120"/><circle cx="548" cy="190" r="120"/>
+            <path d="M172 88 C240 74 300 92 360 92 C420 92 480 74 548 88 L560 300 L420 322 C390 300 330 300 300 322 L160 300Z"/>
+            <circle cx="266" cy="312" r="66"/><circle cx="454" cy="312" r="66"/>
+            <path d="M53 180 C44 270 46 360 70 430 C84 472 132 474 148 432 C164 392 186 352 226 330 L250 220Z"/>
+            <path d="M667 180 C676 270 674 360 650 430 C636 472 588 474 572 432 C556 392 534 352 494 330 L470 220Z"/>
+          </g>
+        </defs>
+        <ellipse cx="360" cy="474" rx="300" ry="15" fill="#1e1b33" opacity=".09"/>
+        <path d="M360 96 C360 58 356 40 360 0" stroke="#2c2647" stroke-width="13" fill="none"/>
+        <rect x="343" y="66" width="34" height="34" rx="7" fill="#3c3179"/>
+        <!-- shoulders -->
+        <g id="p-L" class="press"><g clip-path="url(#cL)"><rect x="90" y="30" width="162" height="92" fill="url(#gGrey)"/><rect id="fL" x="90" y="30" width="0" height="92" fill="#7467c4" opacity=".75"/></g></g>
+        <g id="p-R" class="press"><g clip-path="url(#cR)"><rect x="468" y="22" width="162" height="92" fill="url(#gGrey)"/><rect id="fR" x="630" y="22" width="0" height="92" fill="#7467c4" opacity=".75"/></g></g>
+        <text class="glyph" x="172" y="54" fill="#4c4860">L</text><text class="glyph" x="548" y="52" fill="#4c4860">R</text>
+        <!-- body -->
+        <use href="#shape" fill="#2a2158" stroke="#2a2158" stroke-width="7" stroke-linejoin="round"/>
+        <use href="#shape" fill="url(#gBody)"/>
+        <circle cx="172" cy="190" r="117" fill="url(#gLobe)"/><circle cx="548" cy="190" r="117" fill="url(#gLobe)"/>
+        <circle cx="172" cy="190" r="104" fill="none" stroke="#2a2158" stroke-opacity=".28" stroke-width="2"/>
+        <circle cx="548" cy="190" r="104" fill="none" stroke="#2a2158" stroke-opacity=".28" stroke-width="2"/>
+        <g id="p-Z" class="press"><path class="kz" stroke="#1d2663" stroke-width="23"/><path class="kz" stroke="#4557bd" stroke-width="19"/><text class="glyph" x="548" y="74" fill="#fff" style="font-size:14px">Z</text></g>
+        <!-- control stick -->
+        <circle cx="172" cy="190" r="67" fill="#352b6c"/><polygon id="gateS" fill="url(#gWell)"/>
+        <g id="capS" class="grab"><circle cx="172" cy="195" r="37" fill="#0e0b1f" opacity=".45"/><circle cx="172" cy="190" r="36" fill="url(#gCap)"/>
+          <g fill="none" stroke="#7d798c" stroke-opacity=".6" stroke-width="2"><circle cx="172" cy="190" r="27"/><circle cx="172" cy="190" r="19"/><circle cx="172" cy="190" r="11"/></g></g>
+        <!-- d-pad -->
+        <circle cx="266" cy="312" r="50" fill="#352b6c"/>
+        <path d="M253 273h26v26h26v26h-26v26h-26v-26h-26v-26h26z" fill="#8d899c" stroke="#8d899c" stroke-width="6" stroke-linejoin="round"/>
+        <g fill="#d5d2de"><rect id="p-DU" class="press" x="254" y="272" width="24" height="27" rx="4"/><rect id="p-DD" class="press" x="254" y="325" width="24" height="27" rx="4"/>
+          <rect id="p-DL" class="press" x="226" y="300" width="27" height="24" rx="4"/><rect id="p-DR" class="press" x="279" y="300" width="27" height="24" rx="4"/><rect x="254" y="300" width="24" height="24"/></g>
+        <!-- start -->
+        <circle cx="360" cy="196" r="16" fill="#2f2665"/><circle id="p-Start" class="press" cx="360" cy="195" r="12.500" fill="url(#gGrey)"/>
+        <text class="glyph" x="360" y="225" fill="#fff" opacity=".65" style="font-size:12px;font-weight:600">Start</text>
+        <!-- face buttons -->
+        <g class="press" id="p-A"><circle cx="548" cy="190" r="37" fill="#0a5b4b"/><circle cx="548" cy="188" r="35" fill="url(#gA)"/><text class="glyph" x="548" y="188" fill="#fff" style="font-size:27px">A</text></g>
+        <g class="press" id="p-B"><circle cx="489" cy="226" r="22" fill="#7a1420"/><circle cx="489" cy="224" r="20.500" fill="url(#gB)"/><text class="glyph" x="489" y="224" fill="#fff" style="font-size:17px">B</text></g>
+        <g class="press" id="p-X"><path class="kx" stroke="#5d596e" stroke-width="32"/><path class="kx" stroke="#cfccd9" stroke-width="28"/><text class="glyph" id="tX" fill="#4c4860" style="font-size:17px">X</text></g>
+        <g class="press" id="p-Y"><path class="ky" stroke="#5d596e" stroke-width="32"/><path class="ky" stroke="#cfccd9" stroke-width="28"/><text class="glyph" id="tY" fill="#4c4860" style="font-size:17px">Y</text></g>
+        <!-- C-stick -->
+        <circle cx="454" cy="312" r="50" fill="#d59a0a"/><polygon id="gateC" fill="url(#gWell)"/>
+        <g id="capC" class="grab"><circle cx="454" cy="316" r="22" fill="#0e0b1f" opacity=".45"/><circle cx="454" cy="312" r="21" fill="url(#gC)"/><text class="glyph" x="454" y="312" fill="#7d5600" style="font-size:19px">C</text></g>
+      </svg>
+    </section>
+
+    <section class="card" aria-label="Snapback">
+      <div class="tracehead"><h2>Last flick</h2><span><i></i>Your stick</span><span><i class="game"></i>What the game gets</span></div>
+      <canvas id="trace" role="img" aria-label="Stick position over time after the last release"></canvas>
+      <p id="verdict" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <section class="card" id="tune" aria-label="Stick settings">
+    <div class="tabs" role="tablist"><button role="tab" id="tab0" aria-selected="true">Control stick</button><button role="tab" id="tab1" aria-selected="false">C-stick</button></div>
+    <div class="plotrow">
+      <canvas id="plot" role="img" aria-label="Stick position"></canvas>
+      <div class="read">
+        <div><small><i class="key"></i>Your stick</small><b id="rdRaw">–</b></div>
+        <div><small><i class="key game"></i>What the game gets</small><b id="rdOut">–</b></div>
+        <button id="btnCal" class="main" disabled>Calibrate</button>
+      </div>
+    </div>
+    <div class="row"><div class="rowhead"><h3>Center and range</h3><button class="link" id="btnReset" disabled>Reset stick</button></div><p id="calInfo"></p></div>
+    <div class="row" id="rowDz"><div class="rowhead"><h3>Center dead zone</h3></div>
+      <p>Movement inside this circle counts as centered.</p>
+      <label class="sl"><span>Size</span><input type="range" id="dz" min="0" max="30" step="1" disabled><output id="dzV"></output></label></div>
+    <div class="row" id="rowSnap"><div class="rowhead"><h3 id="snapLbl">Snapback filter</h3><button class="link" id="btnSuggest" hidden>Use suggested</button><input type="checkbox" class="sw" id="snapOn" aria-labelledby="snapLbl" disabled></div>
+      <p>Hides the bounce past center after you let go. Real pushes the other way still go through.</p>
+      <label class="sl"><span>Strength</span><input type="range" id="lim" min="5" max="60" step="1" disabled><output id="limV"></output></label>
+      <label class="sl"><span>Hold time</span><input type="range" id="ms" min="5" max="60" step="1" disabled><output id="msV"></output></label></div>
+  </section>
+
+  <section class="card wiz" id="wiz" aria-label="Guided calibration" hidden>
+    <p class="step" id="wStep"></p><h2 id="wTitle"></h2><p class="say" id="wSay" aria-live="polite"></p>
+    <canvas id="wplot"></canvas>
+    <div class="bar" id="wBar"><i></i></div>
+    <div class="sum" id="wSum" hidden></div>
+    <p class="err" id="wErr" role="alert"></p>
+    <div class="acts" id="wActs"></div>
+  </section>
+</main>
+
+<div class="savebar" id="savebar" hidden><div>
+  <p id="saveMsg"></p><button id="btnUndo">Undo changes</button><button id="btnPlay">Save and leave dev mode</button><button id="btnSave" class="main">Save to adapter</button>
+</div></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const U = 64, NAMES = ["Control stick", "C-stick"], TAU = Math.PI * 2;
+const IDEAL = Array.from({ length: 8 }, (_, i) => [Math.cos(i * TAU / 8), Math.sin(i * TAU / 8)]);
+const COL = { ink: "#1e1b33", muted: "#625e78", rule: "#d6d3e0", soft: "#efedf5", indigo: "#54489c", amber: "#c96f0a", green: "#0d7f68" };
+
+// ---------------------------------------------------------------------------
+// Stick correction. Same steps as firmware/src/stick.c, used here to replay
+// recorded flicks and to run the demo. cfg = {cal, dz, lim, ms, cx, cy, n:[[x,y]*8]}
+// ---------------------------------------------------------------------------
+const blank = () => ({ cal: 0, dz: 0, lim: 0, ms: 0, cx: 0, cy: 0, n: Array.from({ length: 8 }, () => [0, 0]) });
+const clone = (c) => ({ ...c, n: c.n.map((p) => [...p]) });
+const toList = (c) => [c.cal, c.dz, c.lim, c.ms, c.cx, c.cy, ...c.n.flat()];
+const fromList = (v) => ({ cal: v[0], dz: v[1], lim: v[2], ms: v[3], cx: v[4], cy: v[5], n: Array.from({ length: 8 }, (_, i) => [v[6 + 2 * i], v[7 + 2 * i]]) });
+const same = (a, b) => toList(a).join() === toList(b).join();
+
+class Stick {
+  constructor(cfg) { this.ok = this.configure(cfg || blank()); }
+  configure(c) {
+    if (c.dz > 40 || c.lim > 60 || c.ms > 60) return false;
+    const m = [];
+    if (c.cal) {
+      if (Math.min(c.cx, c.cy) < 64 * U || Math.max(c.cx, c.cy) > 192 * U) return false;
+      for (let i = 0; i < 8; i++) {
+        const j = (i + 1) % 8, [ax, ay] = c.n[i].map((v) => v / U), [bx, by] = c.n[j].map((v) => v / U), len = Math.hypot(ax, ay);
+        if (len < 30 || ax * IDEAL[i][0] + ay * IDEAL[i][1] < 0.9239 * len) return false;
+        const det = ax * by - ay * bx; if (det < 100) return false;
+        const [ux, uy] = IDEAL[i].map((v) => v * 100), [wx, wy] = IDEAL[j].map((v) => v * 100);
+        m.push([(ux * by - wx * ay) / det, (wx * ax - ux * bx) / det, (uy * by - wy * ay) / det, (wy * ax - uy * bx) / det]);
+      }
+    }
+    this.cfg = clone(c); this.m = m; this.armed = this.holding = false;
+    return true;
+  }
+  // position in % of full tilt, before the filter and dead zone
+  map(rx, ry, org) {
+    const c = this.cfg;
+    if (!c.cal) return [rx - org[0], ry - org[1]];
+    const vx = rx - c.cx / U, vy = ry - c.cy / U;
+    let i = 0;
+    for (; i < 7; i++) if (c.n[i][0] * vy - c.n[i][1] * vx >= 0 && c.n[i + 1][0] * vy - c.n[i + 1][1] * vx < 0) break;
+    const m = this.m[i];
+    return [m[0] * vx + m[1] * vy, m[2] * vx + m[3] * vy];
+  }
+  process(rx, ry, org, us) {
+    const c = this.cfg; let [x, y] = this.map(rx, ry, org);
+    const bx = c.cal ? 128 : org[0], by = c.cal ? 128 : org[1], mag = Math.hypot(x, y);
+    if (c.lim && c.ms) {
+      if (!this.holding) {
+        if (mag >= 40) { this.dx = x / mag; this.dy = y / mag; this.tOut = us; this.armed = true; }
+        else if (this.armed) {
+          if (us - this.tOut > 30000) this.armed = false;
+          else if (x * this.dx + y * this.dy <= 0) { this.armed = false; this.holding = true; this.tHold = us; }
+        }
+      }
+      if (this.holding && (mag >= c.lim || us - this.tHold >= c.ms * 1000)) this.holding = false;
+    }
+    if ((c.lim && c.ms && this.holding) || mag <= c.dz) x = y = 0;
+    else if (c.dz && mag < 100) { const k = (mag - c.dz) * 100 / ((100 - c.dz) * mag); x *= k; y *= k; }
+    const b = (v) => v <= 0 ? 0 : v >= 254.5 ? 255 : Math.floor(v + 0.5);
+    return [b(bx + x), b(by + y)];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Flick detection: a full push that is let go. Works on uncorrected readings.
+// ---------------------------------------------------------------------------
+class FlickWatch {
+  constructor(cb) { this.cb = cb; this.buf = []; this.reset(); }
+  reset() { this.buf.length = 0; this.out = null; this.t0 = null; }
+  // t in ms; x,y = mapped position; extra = kept with the sample
+  add(t, x, y, extra) {
+    const b = this.buf;
+    if (b.length && t - b[b.length - 1].t > 50) this.reset();
+    b.push({ t, x, y, ...extra });
+    while (b.length > 3 && t - b[0].t > 260) b.shift();
+    const mag = Math.hypot(x, y);
+    if (this.t0 === null) {
+      if (mag >= 60) this.out = { t, dx: x / mag, dy: y / mag, peak: Math.max(mag, b.slice(-40).reduce((m, s) => Math.max(m, Math.hypot(s.x, s.y)), 0)) };
+      else if (this.out) {
+        if (t - this.out.t > 40) this.out = null;
+        else if (x * this.out.dx + y * this.out.dy <= 0 || mag <= 12) { this.t0 = t; this.dir = this.out; this.out = null; }
+      }
+      return;
+    }
+    if (mag >= 62) { this.t0 = null; return; }        // that was a real push the other way
+    if (t - this.t0 < 170) return;
+    const t0 = this.t0, { dx, dy } = this.dir; this.t0 = null;
+    if (this.dir.peak < 70) return;
+    const pts = b.filter((s) => s.t >= t0 - 25).map((s) => ({ ...s, dt: s.t - t0, p: s.x * dx + s.y * dy }));
+    let peak = 0, dur = 0; const rest = pts.filter((s) => s.dt > 110);
+    for (const s of pts) if (s.dt >= 0 && s.dt <= 100) { peak = Math.max(peak, -s.p); if (-s.p >= 8) dur = s.dt; }
+    if (rest.length < 3 || rest.some((s) => Math.hypot(s.x - rest[0].x, s.y - rest[0].y) > 9)) return;  // still moving
+    this.cb({ dx, dy, peak, dur, pts });
+  }
+}
+const dirName = (f) => Math.abs(f.dx) > Math.abs(f.dy) ? (f.dx > 0 ? "right" : "left") : (f.dy > 0 ? "up" : "down");
+const OPP = { left: "right", right: "left", up: "down", down: "up" };
+
+// Largest opposite push the game would see if these recorded flicks ran through cfg
+function replay(cfg, flicks, org) {
+  let worst = 0;
+  for (const f of flicks) {
+    const s = new Stick(cfg), c = cfg.cal ? [128, 128] : org;
+    for (const q of f.pts) { const o = s.process(q.r[0], q.r[1], org, q.t * 1000); if (q.dt >= 0) worst = Math.max(worst, -((o[0] - c[0]) * f.dx + (o[1] - c[1]) * f.dy)); }
+  }
+  return Math.max(0, worst);
+}
+// Weakest filter that hides every recorded bounce, plus a little margin
+function suggestFilter(cfg, flicks, org) {
+  const peak = Math.max(...flicks.map((f) => f.peak));
+  if (peak < 8) return { lim: 0, ms: 0 };
+  const lim = Math.min(60, Math.ceil(peak * 1.12 + 3)), c = clone(cfg); c.lim = lim;
+  for (c.ms = 5; c.ms < 55; c.ms++) if (replay(c, flicks, org) < 5) break;
+  return { lim, ms: Math.min(60, c.ms + 4) };
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+const S = {
+  link: "off", ready: false, padOn: false, tab: 0, wiz: null,
+  origin: [128, 128, 128, 128], btn: [0, 0x80], trig: [0, 0],
+  raw: [128, 128, 128, 128], out: [128, 128, 128, 128],
+  cfg: [blank(), blank()], saved: [blank(), blank()], map: [new Stick(), new Stick()],
+  flicks: [[], []], trail: [[], []],
+};
+const org = (i) => S.origin.slice(2 * i, 2 * i + 2);
+const dirty = () => !same(S.cfg[0], S.saved[0]) || !same(S.cfg[1], S.saved[1]);
+const watch = [0, 1].map((i) => new FlickWatch((f) => {
+  S.flicks[i].push(f); if (S.flicks[i].length > 8) S.flicks[i].shift();
+  if (!S.wiz && S.tab !== i) setTab(i); else refresh();
+}));
+
+function onSample(tMs, raw, out) {
+  S.raw = raw; S.out = out;
+  for (let i = 0; i < 2; i++) {
+    const r = raw.slice(2 * i, 2 * i + 2), o = out.slice(2 * i, 2 * i + 2);
+    if (S.wiz && S.wiz.step !== "done") { if (S.wiz.i === i) S.wiz.sample(tMs, r); }
+    else {
+      const [x, y] = S.map[i].map(r[0], r[1], org(i));
+      watch[i].add(tMs, x, y, { r, o });
+      const tr = S.trail[i]; tr.push([x, y]); if (tr.length > 260) tr.shift();
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lines from the adapter
+// ---------------------------------------------------------------------------
+const hex = (s, i) => parseInt(s.substr(i, 2), 16);
+let waiters = [];
+function waitFor(test, ms = 1500) {
+  return new Promise((res) => {
+    const w = { test, res }; waiters.push(w);
+    setTimeout(() => { if (waiters.includes(w)) { waiters = waiters.filter((x) => x !== w); res(null); } }, ms);
+  });
+}
+function onLine(line) {
+  const k = line[0];
+  if (k === "~") {
+    const c = line.indexOf(":"); let t = parseInt(line.slice(1, c), 16) / 1000;
+    if (c !== 9 || (line.length - 10) % 18) return;                       // cut-off line
+    for (let i = 10; i < line.length; i += 18) {
+      t += hex(line, i) * 0.02;
+      const v = []; for (let j = 2; j < 18; j += 2) v.push(hex(line, i + j));
+      onSample(t, v.slice(0, 4), v.slice(4));
+    }
+    return;
+  }
+  if (k !== "@" && k !== "%") return;
+  let d; try { d = JSON.parse(line.slice(1)); } catch (_) { return; }
+  if (k === "%") { waiters = waiters.filter((w) => { if (w.test(d)) { w.res(d); return false; } return true; }); return; }
+  const was = S.padOn; S.padOn = !!d.c;
+  S.btn = [hex(d.raw, 0), hex(d.raw, 2)];
+  S.origin = [0, 2, 4, 6].map((i) => hex(d.o, i));
+  S.trig = [0, 1].map((i) => S.padOn ? Math.max(0, Math.min(1, (hex(d.raw, 12 + 2 * i) - hex(d.o, 8 + 2 * i)) / 170)) : 0);
+  if (was !== S.padOn) { watch.forEach((w) => w.reset()); if (!S.padOn && S.wiz) endWizard(); refresh(); }
+}
+
+// ---------------------------------------------------------------------------
+// Connection
+// ---------------------------------------------------------------------------
+let port = null, reader = null, writer = null, demo = null, writes = Promise.resolve();
+function send(txt) {
+  if (demo) { demo.write(txt); return Promise.resolve(); }
+  if (!writer) return Promise.resolve();
+  writes = writes.then(() => writer && writer.write(new TextEncoder().encode(txt))).catch(() => {});
+  return writes;
+}
+function notice(html, buttons = []) {
+  const n = $("notice"); n.hidden = !html; n.innerHTML = html ? `<div>${html}</div>` : "";
+  for (const [label, fn] of buttons) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; n.appendChild(b); }
+}
+async function connect() {
+  if (demo) stopDemo();
+  notice("");
+  try { port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x2E8A }] }); }
+  catch (_) {
+    notice("<b>No adapter picked.</b> The browser only sees the adapter in dev mode. Hold its button for 2 seconds until the light flickers, wait a moment, then connect again.");
+    return;
+  }
+  try { await port.open({ baudRate: 115200, bufferSize: 16384 }); await port.setSignals({ dataTerminalReady: true, requestToSend: true }); }
+  catch (_) { port = null; notice("<b>Couldn't open the adapter.</b> Close the dev page or any other tab using it, then connect again."); return; }
+  writer = port.writable.getWriter(); S.link = "serial"; refresh();
+  readLoop(); handshake();
+}
+async function readLoop() {
+  const p = port, dec = new TextDecoder(); let buf = "";
+  try {
+    reader = p.readable.getReader();
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl; while ((nl = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1); if (l) onLine(l); }
+    }
+  } catch (_) {}
+  try { reader.releaseLock(); } catch (_) {}
+  try { writer.releaseLock(); } catch (_) {}
+  try { await p.close(); } catch (_) {}
+  if (port === p) { port = reader = writer = null; dropped(); }
+}
+function dropped() {
+  const lost = S.ready && dirty() && !S.leaving;
+  if (S.wiz) endWizard();
+  S.link = "off"; S.ready = S.padOn = S.leaving = false; S.raw = [128, 128, 128, 128]; S.out = [...S.raw]; S.btn = [0, 0x80]; S.trig = [0, 0]; S.origin = [...S.raw];
+  S.cfg = [blank(), blank()]; S.saved = [blank(), blank()]; S.flicks = [[], []]; S.trail = [[], []]; S.map = [new Stick(), new Stick()];
+  if (lost) notice("<b>The adapter disconnected before you saved.</b> Those changes are gone. Connect again to redo them.");
+  refresh();
+}
+async function handshake() {
+  const a = waitFor((d) => d.s === 0 && d.cfg), b = waitFor((d) => d.s === 1 && d.cfg);
+  await send("\n#G\n");
+  const [r0, r1] = [await a, await b];
+  if (S.link === "off") return;
+  if (!r0 || !r1) {
+    notice("<b>This adapter has older firmware without calibration.</b> Open the update drive, then drag <b>release/gc_adapter.uf2</b> from the project folder onto the RPI-RP2 drive that appears. After it restarts, hold the button for 2 seconds and connect again.",
+      [["Open update drive", () => send("b")]]);
+    return;
+  }
+  [r0, r1].forEach((r, i) => { S.cfg[i] = fromList(r.cfg); S.saved[i] = clone(S.cfg[i]); S.map[i].configure(S.cfg[i]); });
+  S.ready = true; await send("#S1\n"); refresh();
+}
+if (!("serial" in navigator)) { $("btnConnect").disabled = true; notice("<b>This browser can't talk to the adapter.</b> Open this page in Chrome or Edge on a computer. The demo works here."); }
+
+// Apply a stick's settings on the adapter right away (not saved until "Save")
+const timers = [0, 0];
+function applyCfg(i, cfg) {
+  S.cfg[i] = cfg; S.map[i].configure(cfg); refresh();
+  clearTimeout(timers[i]); timers[i] = setTimeout(() => push(i), 40);
+}
+async function push(i) {
+  clearTimeout(timers[i]); timers[i] = 0;
+  const want = S.cfg[i], r = waitFor((d) => d.ok === 0 || (d.s === i && d.cfg && d.cfg.join() === toList(want).join()));
+  await send(`#K ${i} ${toList(want).join(" ")}\n`);
+  const d = await r;
+  if ((!d || !d.ok) && S.ready && S.cfg[i] === want) { notice("<b>The adapter didn't accept that setting.</b> Unplug it, connect again and retry."); return false; }
+  return true;
+}
+async function save() {
+  $("btnSave").disabled = $("btnPlay").disabled = true;
+  const sent = (await push(0)) && (await push(1)), r = waitFor((d) => "saved" in d, 2500);
+  if (sent) await send("#W\n");
+  const d = sent && await r, ok = !!(d && d.saved);
+  if (ok) S.saved = S.cfg.map(clone); else notice("<b>Saving didn't work.</b> Your settings are still active for now. Try saving again.");
+  refresh(); return ok;
+}
+
+// ---------------------------------------------------------------------------
+// Guided calibration
+// ---------------------------------------------------------------------------
+const NEED = 2;                           // flicks per direction
+class Wizard {
+  constructor(i) { this.i = i; this.go("center"); }
+  go(step) {
+    this.step = step; this.err = ""; this.t0 = null; this.pts = []; this.p = 0;
+    if (step === "range") { this.seen = new Map(); this.bins = new Set(); this.turn = 0; this.last = null; }
+    if (step === "flick") { this.flicks = []; this.count = { left: 0, right: 0, up: 0, down: 0 }; this.fw = new FlickWatch((f) => this.flick(f)); this.stick = new Stick(this.cfg); }
+    if (demo) demo.act(step, this.i);
+    render();
+  }
+  fail(msg) { const s = this.step; this.go(s); this.err = msg; render(); }
+  sample(t, r) {
+    if (this.step === "center") {
+      if (this.t0 === null) this.t0 = t;
+      if (t - this.t0 < 1200) return;                                     // time to let go
+      this.pts.push(r); this.p = Math.min(1, (t - this.t0 - 1200) / 1300);
+      const a = this.pts[0];
+      if (Math.hypot(r[0] - a[0], r[1] - a[1]) > 6) return this.fail("The stick moved. Let go of it and leave it alone.");
+      if (this.p < 1) return;
+      const m = [0, 1].map((k) => this.pts.reduce((s, q) => s + q[k], 0) / this.pts.length);
+      if (Math.abs(m[0] - 128) > 45 || Math.abs(m[1] - 128) > 45) return this.fail("The stick isn't resting near the center. Let go of it completely.");
+      this.c = m; this.go("range");
+    } else if (this.step === "range") {
+      const x = r[0] - this.c[0], y = r[1] - this.c[1]; this.pos = [x, y];
+      if (Math.hypot(x, y) < 50) { this.last = null; return; }
+      const a = Math.atan2(y, x), bin = Math.floor((a + Math.PI) / TAU * 48) % 48;
+      this.seen.set(r[0] * 256 + r[1], [x, y]); this.bins.add(bin);
+      if (this.last !== null) { let d = a - this.last; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; this.turn += Math.abs(d) / TAU; }
+      this.last = a; this.p = Math.min(this.turn / 3, this.bins.size / 48);
+      if (this.p < 1) return;
+      const pts = [...this.seen.values()];
+      this.corners = IDEAL.map(([ux, uy]) => {                            // furthest point toward each gate corner
+        const top = Math.max(...pts.map((q) => q[0] * ux + q[1] * uy)), near = pts.filter((q) => q[0] * ux + q[1] * uy >= top - 1.5);
+        return [0, 1].map((k) => near.reduce((s, q) => s + q[k], 0) / near.length);
+      });
+      this.cfg = this.build(this.c);
+      if (this.corners.some((q) => Math.hypot(...q) < 55) || !new Stick(this.cfg).ok) return this.fail("That didn't trace the whole rim. Press the stick firmly against the edge as you go round.");
+      this.go("flick");
+    } else if (this.step === "flick") {
+      const [x, y] = this.stick.map(r[0], r[1], [128, 128]); this.pos = [x, y];
+      this.fw.add(t, x, y, { r });
+    }
+  }
+  // settings for a given center; corners were measured from this.c
+  build(c) {
+    const k = blank(); k.cal = 1; k.cx = Math.round(c[0] * U); k.cy = Math.round(c[1] * U);
+    k.n = this.corners.map((q) => [Math.round((q[0] + this.c[0] - c[0]) * U), Math.round((q[1] + this.c[1] - c[1]) * U)]);
+    return k;
+  }
+  flick(f) {
+    const d = dirName(f); if (this.count[d] >= NEED) return;
+    this.count[d]++; this.flicks.push(f); this.lastF = f;
+    this.p = this.flicks.length / (4 * NEED);
+    if (this.p >= 1) this.finish(); else render();
+  }
+  finish() {
+    // The stick rests in a slightly different spot after every flick: center on the middle of those.
+    const rests = this.flicks.map((f) => { const q = f.pts.filter((s) => s.dt > 110); return [0, 1].map((k) => q.reduce((a, s) => a + s.r[k], 0) / q.length); });
+    const mid = [0, 1].map((k) => (Math.min(...rests.map((q) => q[k])) + Math.max(...rests.map((q) => q[k]))) / 2);
+    const good = this.build(mid), use = new Stick(good).ok ? good : this.cfg, m = new Stick(use);
+    const spread = Math.max(...rests.map((q) => Math.hypot(...m.map(q[0], q[1], mid))));
+    use.dz = Math.max(3, Math.min(20, Math.ceil(spread + 2)));
+    Object.assign(use, suggestFilter(use, this.flicks, mid));
+    const reach = this.corners.map((q) => Math.hypot(...q)), before = blank(), o = org(this.i);
+    const after = (p) => { const q = m2.process(p[0], p[1], mid, 0); return Math.hypot(q[0] - 128, q[1] - 128); }, m2 = new Stick(use);
+    const reach2 = this.corners.map((q) => after([q[0] + this.c[0], q[1] + this.c[1]]));
+    this.res = {
+      off1: Math.max(...rests.map(after)), min1: Math.min(...reach2), max1: Math.max(...reach2),
+      cfg: use, off: Math.hypot(mid[0] - o[0], mid[1] - o[1]), min: Math.min(...reach), max: Math.max(...reach),
+      snap0: replay(before, this.flicks, o), snap1: replay(use, this.flicks, mid),
+    };
+    S.flicks[this.i] = this.flicks.map((f) => ({ ...f, pts: this.replayPts(use, f) }));
+    this.step = "done"; watch.forEach((w) => w.reset()); if (demo) demo.act("idle", this.i);
+    applyCfg(this.i, use);
+  }
+  replayPts(cfg, f) { const s = new Stick(cfg); return f.pts.map((q) => ({ ...q, o: s.process(q.r[0], q.r[1], [128, 128], q.t * 1000) })); }
+}
+function startWizard(i) { S.tab = i; S.wiz = new Wizard(i); refresh(); }
+function endWizard() { S.wiz = null; watch.forEach((w) => w.reset()); S.trail = [[], []]; if (demo) demo.act("idle", 0); refresh(); }
+
+// ---------------------------------------------------------------------------
+// Text and controls
+// ---------------------------------------------------------------------------
+const signed = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v));
+function setTab(i) { S.tab = i; refresh(); }
+function refresh() {
+  const live = S.ready && S.padOn, i = S.tab, c = S.cfg[i], st = $("status");
+  st.className = "status " + (S.link === "demo" ? "demo" : live ? "ok" : S.link === "serial" ? "wait" : "");
+  st.lastChild.textContent = S.link === "demo" ? "Demo: drag a stick on the controller and let go" : S.link === "off" ? "Not connected" : !S.ready ? "Adapter found" : S.padOn ? "Controller connected" : "Plug a controller into the adapter";
+  $("btnConnect").hidden = S.link === "serial"; $("btnDemo").hidden = S.link === "serial"; $("btnDemo").textContent = demo ? "Stop demo" : "Try the demo";
+  document.body.classList.toggle("demo-on", !!demo);
+  for (const k of [0, 1]) $("tab" + k).setAttribute("aria-selected", k === i);
+  for (const id of ["btnCal", "dz", "lim", "ms", "snapOn"]) $(id).disabled = !live;
+  $("btnReset").disabled = !live || same(c, blank());
+  $("btnCal").textContent = c.cal ? "Calibrate again" : "Calibrate";
+  if (c.cal) {
+    const r = c.n.map((q) => Math.hypot(...q) / U);
+    $("calInfo").textContent = `Calibrated. Center at ${Math.round(c.cx / U)}, ${Math.round(c.cy / U)}. Your stick reaches ${Math.round(Math.min(...r))} to ${Math.round(Math.max(...r))}, evened out to 100.`;
+  } else $("calInfo").textContent = "Not calibrated. The stick is passed through as it is.";
+  $("dz").value = c.dz; $("dzV").textContent = c.dz ? c.dz + "%" : "Off";
+  const on = c.lim > 0 && c.ms > 0; $("snapOn").checked = on; $("rowSnap").classList.toggle("off", !on);
+  $("lim").disabled = $("ms").disabled = !live || !on;
+  $("lim").value = on ? c.lim : 30; $("ms").value = on ? c.ms : 25;
+  $("limV").textContent = $("lim").value + "%"; $("msV").textContent = $("ms").value + " ms";
+
+  const f = S.flicks[i][S.flicks[i].length - 1], v = $("verdict");
+  let sug = null;
+  if (S.flicks[i].length) { sug = suggestFilter(c, S.flicks[i], org(i)); if (!sug.lim || (on && replay(c, S.flicks[i], org(i)) < 8)) sug = null; }
+  $("btnSuggest").hidden = !sug || !live || (on && sug.lim === c.lim && sug.ms === c.ms); $("btnSuggest").onclick = () => sug && applyCfg(i, { ...clone(c), ...sug });
+  if (!f) v.textContent = "";
+  else {
+    const d = dirName(f), base = c.cal ? [128, 128] : org(i);
+    const seen = Math.max(0, ...f.pts.filter((q) => q.dt >= 0 && q.dt < 100 && q.o).map((q) => -((q.o[0] - base[0]) * f.dx + (q.o[1] - base[1]) * f.dy)));
+    const raw = Math.round(f.peak);
+    v.textContent = raw < 8 ? `Clean release from ${d}. No snapback worth fixing.`
+      : seen < 5 ? `Bounced ${raw}% to the ${OPP[d]} for ${Math.round(f.dur)} ms. The filter hid it.`.replace("to the up", "up").replace("to the down", "down")
+      : `Bounced ${raw}% to the ${OPP[d]} for ${Math.round(f.dur)} ms, and the game sees ${Math.round(seen)}% of it.`.replace("to the up", "up").replace("to the down", "down");
+  }
+  $("savebar").hidden = !S.ready || !!(S.wiz && S.wiz.step !== "done");
+  const dty = dirty(); $("saveMsg").textContent = dty ? "Changes are active now but not saved yet." : "Everything is saved on the adapter.";
+  $("btnUndo").hidden = !dty; $("btnSave").disabled = !dty; $("btnPlay").disabled = !S.ready; $("btnPlay").textContent = dty ? "Save and leave dev mode" : "Leave dev mode";
+  $("tune").hidden = !!S.wiz; $("wiz").hidden = !S.wiz;
+  if (S.wiz) render();
+}
+function render() {
+  const w = S.wiz; if (!w) return;
+  const T = {
+    center: ["Let go of the stick", "Keep your thumb off it for a couple of seconds."],
+    range: ["Roll around the rim", "Press the stick against the edge and make three slow, full circles."],
+    flick: ["Push and let go", "Push the stick all the way, then let it snap back on its own. Twice in each direction."],
+    done: ["Calibrated", "These settings are active now. Try the stick, then save them to the adapter."],
+  }[w.step], n = ["center", "range", "flick"].indexOf(w.step) + 1;
+  $("wStep").textContent = NAMES[w.i] + (n ? `, step ${n} of 3` : ""); $("wTitle").textContent = T[0]; $("wSay").textContent = T[1]; $("wErr").textContent = w.err || "";
+  const done = w.step === "done"; $("wplot").hidden = $("wBar").hidden = done; $("wSum").hidden = !done;
+  const acts = $("wActs"), key = w.step + w.i; if (acts.dataset.key === key) return;
+  acts.dataset.key = key; acts.innerHTML = "";
+  const btn = (l, fn, main) => { const b = document.createElement("button"); b.textContent = l; if (main) b.className = "main"; b.onclick = fn; acts.appendChild(b); };
+  if (!done) { btn("Cancel", endWizard); if (n > 1) btn("Redo this step", () => w.go(w.step)); return; }
+  const span = (a, b) => Math.round(a) === Math.round(b) ? Math.round(a) : `${Math.round(a)} to ${Math.round(b)}`;
+  const r = w.res, c = r.cfg, off = Math.round(r.off);
+  $("wSum").innerHTML = `<span class="h"></span><span class="h n">Before</span><span class="h n">Now</span>
+    <span>Resting offset</span><span class="n">${off}</span><b class="good">${Math.round(r.off1)}</b>
+    <span>Reach at the gate corners</span><span class="n">${span(r.min, r.max)}</span><b class="good">${span(r.min1, r.max1)}</b>
+    <span>Worst snapback</span><span class="n">${Math.round(r.snap0)}%</span><b class="${r.snap1 < 8 ? "good" : ""}">${Math.round(r.snap1)}%</b>
+    <span>Center dead zone</span><span class="n"></span><b>${c.dz}%</b>`;
+  if (w.i === 0) btn("Calibrate the C-stick", () => startWizard(1), true);
+  btn("Done", endWizard, w.i === 1); btn("Start over", () => startWizard(w.i));
+}
+
+$("tab0").onclick = () => setTab(0); $("tab1").onclick = () => setTab(1);
+document.querySelector(".tabs").onkeydown = (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { setTab(1 - S.tab); $("tab" + S.tab).focus(); } };
+$("btnConnect").onclick = connect; $("btnDemo").onclick = () => demo ? stopDemo() : startDemo();
+$("btnCal").onclick = () => startWizard(S.tab);
+$("btnReset").onclick = () => { S.flicks[S.tab] = []; applyCfg(S.tab, blank()); };
+$("dz").oninput = (e) => applyCfg(S.tab, { ...clone(S.cfg[S.tab]), dz: +e.target.value });
+$("lim").oninput = (e) => applyCfg(S.tab, { ...clone(S.cfg[S.tab]), lim: +e.target.value });
+$("ms").oninput = (e) => applyCfg(S.tab, { ...clone(S.cfg[S.tab]), ms: +e.target.value });
+$("snapOn").onchange = (e) => applyCfg(S.tab, { ...clone(S.cfg[S.tab]), lim: e.target.checked ? +$("lim").value : 0, ms: e.target.checked ? +$("ms").value : 0 });
+$("btnUndo").onclick = () => { if (S.wiz) endWizard(); [0, 1].forEach((i) => { S.flicks[i] = []; applyCfg(i, clone(S.saved[i])); }); };
+$("btnSave").onclick = save;
+$("btnPlay").onclick = async () => { if (!dirty() || await save()) { S.leaving = true; if (demo) stopDemo(); else send("x"); } };
+addEventListener("beforeunload", (e) => { if (S.link === "serial" && S.ready && dirty()) e.preventDefault(); });
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+const arc = (cx, cy, r, a, b) => { const p = (d) => [cx + r * Math.cos(d * TAU / 360), cy - r * Math.sin(d * TAU / 360)].map((v) => v.toFixed(1)).join(" "); return `M${p(a)}A${r} ${r} 0 0 0 ${p(b)}`; };
+const place = (cls, id, mid) => {
+  document.querySelectorAll(cls).forEach((e) => { e.setAttribute("d", arc(548, 190, 66, mid - 24, mid + 24)); e.setAttribute("fill", "none"); e.setAttribute("stroke-linecap", "round"); });
+  $(id).setAttribute("x", 548 + 66 * Math.cos(mid * TAU / 360)); $(id).setAttribute("y", 190 - 66 * Math.sin(mid * TAU / 360));
+};
+place(".kx", "tX", 10); place(".ky", "tY", 103);
+document.querySelectorAll(".kz").forEach((e) => { e.setAttribute("d", arc(548, 190, 116, 62, 118)); e.setAttribute("fill", "none"); e.setAttribute("stroke-linecap", "round"); });
+const octPts = (cx, cy, r) => IDEAL.map(([x, y]) => `${(cx + x * r).toFixed(1)},${(cy - y * r).toFixed(1)}`).join(" ");
+$("gateS").setAttribute("points", octPts(172, 190, 61)); $("gateC").setAttribute("points", octPts(454, 312, 43));
+
+const BTN = [["A", 0, 1], ["B", 0, 2], ["X", 0, 4], ["Y", 0, 8], ["Start", 0, 16], ["DL", 1, 1], ["DR", 1, 2], ["DD", 1, 4], ["DU", 1, 8], ["Z", 1, 16], ["R", 1, 32], ["L", 1, 64]];
+function ctx(c) {
+  const r = Math.max(1, devicePixelRatio || 1), w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
+  const g = c.getContext("2d"); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h];
+}
+const dot = (g, x, y, r, fill, stroke) => { g.beginPath(); g.arc(x, y, r, 0, TAU); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 2.5; g.stroke(); } };
+function gate(g, w, fill) {
+  const m = w / 2, k = w / 236;
+  g.beginPath(); IDEAL.forEach(([x, y], i) => g[i ? "lineTo" : "moveTo"](m + x * 100 * k, m - y * 100 * k)); g.closePath();
+  g.fillStyle = fill; g.fill(); g.strokeStyle = "#b8b3c9"; g.lineWidth = 1.5; g.stroke();
+  g.strokeStyle = COL.rule; g.lineWidth = 1; g.beginPath(); g.moveTo(m - 100 * k, m); g.lineTo(m + 100 * k, m); g.moveTo(m, m - 100 * k); g.lineTo(m, m + 100 * k); g.stroke();
+  return [m, k];
+}
+function drawPlot() {
+  const i = S.tab, c = S.cfg[i], [g, w] = ctx($("plot")); if (!w) return;
+  const [m, k] = gate(g, w, COL.soft);
+  if (c.dz) { dot(g, m, m, c.dz * k, "rgba(84,72,156,.2)"); g.setLineDash([4, 3]); g.lineWidth = 1.5; g.strokeStyle = COL.indigo; g.stroke(); g.setLineDash([]); }
+  const live = S.ready && S.padOn, o = org(i), base = c.cal ? [128, 128] : o;
+  const [x, y] = live ? S.map[i].map(S.raw[2 * i], S.raw[2 * i + 1], o) : [0, 0], ox = live ? S.out[2 * i] - base[0] : 0, oy = live ? S.out[2 * i + 1] - base[1] : 0;
+  const tr = S.trail[i];
+  if (live && tr.length > 1) { g.beginPath(); tr.forEach((q, n) => g[n ? "lineTo" : "moveTo"](m + q[0] * k, m - q[1] * k)); g.strokeStyle = "rgba(201,111,10,.32)"; g.lineWidth = 2; g.lineJoin = "round"; g.stroke(); }
+  if (live) { dot(g, m + ox * k, m - oy * k, 6.5, COL.indigo); dot(g, m + x * k, m - y * k, 10, null, COL.amber); }
+  $("rdRaw").textContent = live ? `${signed(x)}, ${signed(y)}` : "–"; $("rdOut").textContent = live ? `${signed(ox)}, ${signed(oy)}` : "–";
+}
+function drawTrace() {
+  const [g, w, h] = ctx($("trace")); if (!w) return;
+  const i = S.tab, fl = S.wiz && S.wiz.step === "flick" ? S.wiz.lastF : S.flicks[i][S.flicks[i].length - 1], L = 58, R = w - 8, T = 8, B = h - 22;
+  g.font = "13px 'Segoe UI', system-ui, sans-serif";
+  const X = (t) => L + (t + 20) / 100 * (R - L), Y = (p) => T + (100 - p) / 160 * (B - T);
+  g.fillStyle = "rgba(187,47,60,.07)"; g.fillRect(L, Y(0), R - L, B - Y(0));
+  g.strokeStyle = "#b8b3c9"; g.lineWidth = 1; g.beginPath(); g.moveTo(L, Y(0)); g.lineTo(R, Y(0)); g.stroke();
+  g.fillStyle = COL.muted; g.textAlign = "right"; g.textBaseline = "middle"; g.fillText("Center", L - 9, Y(0)); g.fillText("Pushed", L - 9, Y(88)); g.fillText("Bounce", L - 9, Y(-42));
+  g.textBaseline = "alphabetic"; g.textAlign = "center"; for (const t of [0, 20, 40, 60]) g.fillText(t + " ms", X(t), h - 4);
+  if (!fl) { g.font = "15px 'Segoe UI', system-ui, sans-serif"; g.fillText(S.ready && S.padOn ? "Push a stick all the way and let it snap back." : "Connect the adapter, then flick a stick to see its snapback.", (L + R) / 2, Y(50)); return; }
+  const base = S.cfg[i].cal || S.wiz ? [128, 128] : org(i), line = (f, col, lw) => { g.beginPath(); let on = false; for (const s of fl.pts) { const v = f(s); if (v === null || s.dt > 80 || s.dt < -20) continue; g[on ? "lineTo" : "moveTo"](X(s.dt), Y(Math.max(-60, Math.min(100, v)))); on = true; } g.strokeStyle = col; g.lineWidth = lw; g.lineJoin = "round"; g.stroke(); };
+  line((s) => s.p, "#e9a04f", 6); line((s) => s.o ? (s.o[0] - base[0]) * fl.dx + (s.o[1] - base[1]) * fl.dy : null, COL.indigo, 2.5);
+}
+function drawWizard() {
+  const w = S.wiz; if (!w || w.step === "done") return;
+  const [g, W] = ctx($("wplot")); if (!W) return;
+  $("wBar").firstElementChild.style.width = (w.p * 100).toFixed(1) + "%";
+  const [m, k] = gate(g, W, COL.soft);
+  if (w.step === "center") { dot(g, m, m, 26 * k, "rgba(84,72,156,.16)"); g.beginPath(); g.arc(m, m, 26 * k, -TAU / 4, -TAU / 4 + TAU * w.p); g.strokeStyle = COL.indigo; g.lineWidth = 5; g.stroke();
+    const r = S.raw.slice(2 * w.i), o = org(w.i); dot(g, m + (r[0] - o[0]) * k, m - (r[1] - o[1]) * k, 8, COL.amber); }
+  if (w.step === "range") {
+    for (const b of w.bins) { const a = (b / 48) * TAU - Math.PI; g.beginPath(); g.arc(m, m, 111 * k, -a - TAU / 48 - .01, -a + .01); g.strokeStyle = COL.indigo; g.lineWidth = 7; g.stroke(); }
+    g.fillStyle = "rgba(201,111,10,.45)"; for (const q of w.seen.values()) g.fillRect(m + q[0] * k - 1.3, m - q[1] * k - 1.3, 2.6, 2.6);
+    if (w.pos) dot(g, m + w.pos[0] * k, m - w.pos[1] * k, 9, COL.amber);
+  }
+  if (w.step === "flick") {
+    for (const [d, x, y] of [["right", 1, 0], ["up", 0, 1], ["left", -1, 0], ["down", 0, -1]]) for (let n = 0; n < NEED; n++) {
+      const off = (n - (NEED - 1) / 2) * 24, px = m + (x * 72 * k) + (y ? off : 0), py = m - (y * 72 * k) + (x ? off : 0);
+      dot(g, px, py, 8, w.count[d] > n ? COL.indigo : "#fff", w.count[d] > n ? COL.indigo : "#b8b3c9");
+    }
+    if (w.pos) dot(g, m + w.pos[0] * k, m - w.pos[1] * k, 9, COL.amber);
+  }
+}
+function drawPad() {
+  const live = S.padOn, b = (i) => S.cfg[i].cal ? [128, 128] : org(i);
+  for (const [id, k, bit] of BTN) { const on = live && !!(S.btn[k] & bit); $("p-" + id).classList.toggle("on", on); }
+  $("fL").setAttribute("width", 162 * S.trig[0]); $("fR").setAttribute("width", 162 * S.trig[1]); $("fR").setAttribute("x", 630 - 162 * S.trig[1]);
+  const mv = (id, i, r) => { const c = b(i), x = live ? S.out[2 * i] - c[0] : 0, y = live ? S.out[2 * i + 1] - c[1] : 0; $(id).setAttribute("transform", `translate(${(x / 100 * r).toFixed(2)} ${(-y / 100 * r).toFixed(2)})`); };
+  mv("capS", 0, 26); mv("capC", 1, 22);
+}
+function frame() { drawPad(); drawPlot(); drawTrace(); drawWizard(); requestAnimationFrame(frame); }
+
+// ---------------------------------------------------------------------------
+// Demo: a simulated adapter with a worn, springy stick. Speaks the same serial
+// protocol as the firmware, so everything above runs unchanged.
+// ---------------------------------------------------------------------------
+class Demo {
+  constructor() {
+    this.sticks = [new Stick(), new Stick()]; this.t = 5000; this.drag = [null, null]; this.on = false; this.cmd = null; this.n = 0; this.batch = "";
+    this.body = [0, 1].map(() => ({ x: 0, y: 0, vx: 0, vy: 0, stick: [0, 0] })); this.org = [135, 122, 126, 131]; this.real = performance.now(); this.act("idle", 0);
+    this.timer = setInterval(() => this.tick(), 16);
+  }
+  stop() { clearInterval(this.timer); }
+  act(step, i) { this.step = step; this.i = i; this.s0 = this.t; }
+  target(k) {                              // where a thumb is pushing the stick, or null when let go
+    if (this.drag[k]) return this.drag[k];
+    if (k !== this.i) return null;
+    const t = this.t - this.s0;
+    if (this.step === "range" && t > 500) { const a = (t - 500) / 900 * TAU; return [130 * Math.cos(a), 130 * Math.sin(a)]; }
+    if (this.step === "flick" && t > 500) { const n = Math.floor((t - 500) / 420), ph = (t - 500) % 420; if (ph < 150) return [[130, 0], [-130, 0], [0, 130], [0, -130]][n % 4]; }
+    return null;
+  }
+  step1() {
+    this.t++; const raw = [];
+    this.body.forEach((b, k) => {
+      let q = this.target(k);
+      if (q) {                              // follow the thumb, limited by the octagonal gate
+        let s = 1; for (let i = 0; i < 8; i++) { const a = (i + .5) * TAU / 8, d = (q[0] * Math.cos(a) + q[1] * Math.sin(a)) / (100 * Math.cos(TAU / 16)); s = Math.max(s, d); }
+        q = [q[0] / s, q[1] / s];
+        b.vx = b.vy = 0; b.x += (q[0] - b.x) * .22; b.y += (q[1] - b.y) * .22; b.stick = [b.x * .02, b.y * .02];
+      } else {                              // spring back with too little damping
+        const w = .27, z = k ? .5 : .36; b.vx += -w * w * (b.x - b.stick[0]) - 2 * z * w * b.vx; b.vy += -w * w * (b.y - b.stick[1]) - 2 * z * w * b.vy; b.x += b.vx; b.y += b.vy;
+      }
+      const jit = () => (Math.random() - .5) * .7;
+      raw.push(this.org[2 * k] + 1.4 + b.x * 1.04 + b.y * .05 + jit(), this.org[2 * k + 1] - .8 + b.y * .86 - b.x * .04 + jit());
+    });
+    this.raw = raw.map((v) => Math.max(0, Math.min(255, Math.round(v))));
+    this.out = [0, 1].flatMap((k) => this.sticks[k].process(this.raw[2 * k], this.raw[2 * k + 1], this.org.slice(2 * k, 2 * k + 2), this.t * 1000));
+    if (!this.on) return;
+    const h = (v) => v.toString(16).padStart(2, "0");
+    if (!this.n) this.batch = "~" + (this.t * 1000 >>> 0).toString(16).padStart(8, "0") + ":";
+    this.batch += h(this.n ? 50 : 0) + [...this.raw, ...this.out].map(h).join("");
+    if (++this.n === 16) { this.n = 0; onLine(this.batch); }
+  }
+  tick() {
+    const now = performance.now(); let n = Math.min(400, Math.floor(now - this.real)); this.real = now; while (n-- > 0) this.step1();
+    if (demo !== this || !this.raw) return;
+    const h = (v) => v.toString(16).padStart(2, "0");
+    onLine(`@{"c":1,"raw":"${"0080" + this.raw.map(h).join("")}1e1e","o":"${this.org.map(h).join("")}1e1e","rb":0,"ok":1,"fail":0,"us":330,"m":"switch"}`);
+  }
+  reply(i, ok) { onLine(`%{"s":${i},"ok":${+ok},"cfg":[${toList(this.sticks[i].cfg).join()}]}`); }
+  write(txt) {
+    for (const l of txt.split("\n")) setTimeout(() => {
+      if (demo !== this) return;
+      if (l === "#G") { this.reply(0, 1); this.reply(1, 1); }
+      if (l === "#S1") this.on = true;
+      if (l === "#W") onLine('%{"saved":1}');
+      if (l.startsWith("#K")) { const v = l.slice(2).trim().split(/\s+/).map(Number), i = v.shift(); this.reply(i, this.sticks[i].configure(fromList(v))); }
+    }, 5);
+  }
+}
+function startDemo() { notice(""); demo = new Demo(); S.link = "demo"; refresh(); handshake(); }
+function stopDemo() { const d = demo; demo = null; d.stop(); dropped(); }
+for (const [id, k, cx, cy, r] of [["capS", 0, 172, 190, 26], ["capC", 1, 454, 312, 22]]) {
+  const el = $(id), at = (e) => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform($("pad").getScreenCTM().inverse()); return [(p.x - cx) / r * 100, -(p.y - cy) / r * 100]; };
+  el.onpointerdown = (e) => { if (!demo) return; el.setPointerCapture(e.pointerId); demo.drag[k] = at(e); e.preventDefault(); };
+  el.onpointermove = (e) => { if (demo && demo.drag[k]) demo.drag[k] = at(e); };
+  el.onpointerup = el.onpointercancel = () => { if (demo) demo.drag[k] = null; };
+}
+refresh(); frame();
+</script>
+</body>
+</html>

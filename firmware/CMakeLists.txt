@@ -12,6 +12,7 @@ pico_sdk_init()
 add_executable(gc_adapter
     src/main.c
     src/gc_controller.c
+    src/stick.c
     src/usb_descriptors.c
 )
 

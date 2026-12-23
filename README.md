@@ -92,6 +92,22 @@ The current release is built for **red only**. Set `HAVE_BLUE_LED` in [`firmware
 
 ---
 
+## Stick calibrator
+
+[`calibrator/index.html`](calibrator/index.html) fixes off-center sticks, uneven range and snapback. The corrections run on the adapter itself, so they work on the Switch, in Dolphin and in PC games.
+
+1. Open the page in **Chrome or Edge**, put the adapter in dev mode (hold the button for 2 s), and click **Connect adapter**.
+2. Click **Calibrate** and follow the three steps: let go, roll around the rim, then flick and release.
+3. Fine-tune the dead zone and snapback filter if you like, then click **Save to adapter**.
+
+- **Center and range:** the resting position becomes the exact center, and all eight gate corners reach full tilt.
+- **Center dead zone:** movement inside the circle counts as centered. Tilt ramps up from zero at its edge, so there is no jump.
+- **Snapback filter:** after a fast release, small movement past the center is held at zero for a few milliseconds. A real push the other way passes the limit and goes straight through.
+
+The settings belong to one controller. Recalibrate, or click **Reset stick**, when you plug in a different one. **Try the demo** runs the page without an adapter.
+
+---
+
 ## Dev page
 
 [`devpage/index.html`](devpage/index.html) is a single-file test console. Open it in **Chrome or Edge**, put the adapter in dev mode (hold the button for 2 s), then click **Connect adapter**.
@@ -106,6 +122,18 @@ It shows:
 - **Raw data:** the bytes the controller sends, bit by bit.
 
 A **Demo** button runs the page on simulated data, so you can try it without the adapter.
+
+---
+
+## Latency test
+
+[`latency-test/index.html`](latency-test/index.html) compares this adapter with another one, such as a Mayflash, and produces a report you can screenshot.
+
+1. Put both adapters in **PC mode** and open the page in **Chrome or Edge**.
+2. For each adapter: click **Connect & test**, pick the adapter, and spin the control stick in circles for 10 seconds.
+3. Click **Screenshot mode** for a clean report.
+
+The page measures how often each adapter delivers **fresh** controller data. It reports the average added delay, the worst-case gap, the update rate and jitter, with charts and a plain-English verdict. Results are saved in the browser, and **Export results** downloads them as JSON.
 
 ---
 
@@ -127,13 +155,17 @@ cmake --build build
 firmware/
   src/main.c             modes, button, LEDs, report mapping, dev mode
   src/gc_controller.c    GameCube controller polling
+  src/stick.c            stick calibration, dead zone, snapback filter
+  test/test_stick.c      tests for stick.c, run on a computer
   src/joybus.pio         GameCube protocol timing (RP2040 PIO)
   src/usb_descriptors.c  USB identity for each mode
+calibrator/index.html    stick calibration, dead zones and snapback
 devpage/index.html       browser test console
+latency-test/index.html  adapter latency comparison report
 release/gc_adapter.uf2   ready-to-flash firmware
 ```
 
 ## Limits
 
 - Wired controllers only. WaveBird wireless controllers aren't supported.
-- The sticks calibrate when the controller is plugged in, so don't touch them while plugging it in.
+- Sticks you haven't calibrated take their center from the moment the controller is plugged in, so don't touch them while plugging it in.

@@ -15,6 +15,7 @@
 // See HAVE_BLUE_LED for the red-only patterns.
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "pico/stdlib.h"
 #include "pico/bootrom.h"
@@ -25,6 +26,7 @@
 
 #include "adapter.h"
 #include "gc_controller.h"
+#include "stick.h"
 
 // ---- Pins (RP2040-Zero GPIO numbers) --------------------------------
 #define PIN_GC_DATA   0   // GameCube data (red wire) + 1k pull-up to 3.3 V
@@ -45,31 +47,77 @@ adapter_mode_t g_mode = MODE_SWITCH;
 
 static gc_state_t s_pad;
 static bool s_rumble;
+static stick_t s_sticks[2];     // control stick, C-stick
+static uint8_t s_axes[4];       // corrected stick X/Y, C-stick X/Y: what the console or PC gets
 
-// ---- Mode storage in the last flash sector ---------------------------
+// ---- Mode and stick settings in the last flash sector ----------------
 #define SETTINGS_OFFSET (PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE)
 #define SETTINGS_MAGIC  0x47434144u  // "GCAD"
+#define STICKS_MAGIC    0x53544B31u  // "STK1"; missing on adapters saved by older firmware
 
 typedef struct {
     uint32_t magic;
     uint32_t mode;
+    uint32_t sticks_magic;
+    stick_cfg_t sticks[2];
+    uint32_t checksum;               // over sticks[]
 } settings_t;
+_Static_assert(sizeof(settings_t) <= FLASH_PAGE_SIZE, "settings must fit in one flash page");
 
-static adapter_mode_t settings_load(void) {
-    const settings_t *s = (const settings_t *)(XIP_BASE + SETTINGS_OFFSET);
-    if (s->magic == SETTINGS_MAGIC && s->mode <= MODE_PC) return (adapter_mode_t)s->mode;
-    return MODE_SWITCH;
+static settings_t s_saved;           // copy of what is in flash
+
+static uint32_t checksum(const void *data, size_t len) {  // FNV-1a
+    const uint8_t *p = data;
+    uint32_t h = 2166136261u;
+    while (len--) h = (h ^ *p++) * 16777619u;
+    return h;
 }
 
-static void settings_save(adapter_mode_t mode) {
+static void settings_load(void) {
+    memcpy(&s_saved, (const void *)(XIP_BASE + SETTINGS_OFFSET), sizeof s_saved);
+    if (s_saved.magic != SETTINGS_MAGIC || s_saved.mode > MODE_PC) s_saved.mode = MODE_SWITCH;
+    if (s_saved.sticks_magic != STICKS_MAGIC ||
+        s_saved.checksum != checksum(s_saved.sticks, sizeof s_saved.sticks)) {
+        memset(s_saved.sticks, 0, sizeof s_saved.sticks);  // no correction
+    }
+    for (int i = 0; i < 2; i++) {
+        if (!stick_configure(&s_sticks[i], &s_saved.sticks[i])) {
+            memset(&s_saved.sticks[i], 0, sizeof s_saved.sticks[i]);
+            stick_configure(&s_sticks[i], &s_saved.sticks[i]);
+        }
+    }
+}
+
+// Writes s_saved to flash. Returns true if it reads back correctly.
+static bool settings_write(void) {
     static uint8_t page[FLASH_PAGE_SIZE];
+    s_saved.magic = SETTINGS_MAGIC;
+    s_saved.sticks_magic = STICKS_MAGIC;
+    s_saved.checksum = checksum(s_saved.sticks, sizeof s_saved.sticks);
     memset(page, 0xFF, sizeof page);
-    settings_t s = {SETTINGS_MAGIC, (uint32_t)mode};
-    memcpy(page, &s, sizeof s);
+    memcpy(page, &s_saved, sizeof s_saved);
     uint32_t ints = save_and_disable_interrupts();
     flash_range_erase(SETTINGS_OFFSET, FLASH_SECTOR_SIZE);
     flash_range_program(SETTINGS_OFFSET, page, FLASH_PAGE_SIZE);
     restore_interrupts(ints);
+    return memcmp((const void *)(XIP_BASE + SETTINGS_OFFSET), page, FLASH_PAGE_SIZE) == 0;
+}
+
+static void save_mode(adapter_mode_t mode) {
+    s_saved.mode = (uint32_t)mode;
+    settings_write();
+}
+
+// ---- Stick correction ------------------------------------------------
+static void correct_sticks(void) {
+    const uint32_t now = time_us_32();
+    for (int i = 0; i < 2; i++) {
+        stick_process(&s_sticks[i], &s_pad.raw[2 + 2 * i], &s_pad.origin[2 * i], now, &s_axes[2 * i]);
+    }
+}
+
+static uint8_t neutral(int axis) {  // corrected value that means "centered"
+    return s_sticks[axis / 2].cfg.calibrated ? 128 : s_pad.origin[axis];
 }
 
 static inline uint32_t now_ms(void) { return to_ms_since_boot(get_absolute_time()); }
@@ -85,7 +133,8 @@ static void send_switch_report(void) {
         r[0] = 0x14;                                            // wired controller + 5 V for rumble
         r[1] = (g[0] & 0x0F) | ((g[1] & 0x0F) << 4);            // A B X Y, Left Right Down Up
         r[2] = ((g[0] >> 4) & 0x01) | ((g[1] >> 3) & 0x0E);   // Start, Z, R, L
-        memcpy(&r[3], &g[2], 6);                                // sticks + triggers
+        memcpy(&r[3], s_axes, 4);                               // sticks, corrected
+        memcpy(&r[7], &g[6], 2);                                // triggers
     }
     tud_hid_report(0x21, r, sizeof r);
 }
@@ -143,10 +192,10 @@ static void send_pc_report(void) {
             r.hat = make_hat(du, dd, dl, dr);
         }
 
-        r.lx = scale_axis(g[2], o[0], false);
-        r.ly = scale_axis(g[3], o[1], true);   // GameCube: up = bigger, USB: up = smaller
-        r.rx = scale_axis(g[4], o[2], false);
-        r.ry = scale_axis(g[5], o[3], true);
+        r.lx = scale_axis(s_axes[0], neutral(0), false);
+        r.ly = scale_axis(s_axes[1], neutral(1), true);   // GameCube: up = bigger, USB: up = smaller
+        r.rx = scale_axis(s_axes[2], neutral(2), false);
+        r.ry = scale_axis(s_axes[3], neutral(3), true);
     }
     tud_hid_report(0, &r, sizeof r);
 }
@@ -186,27 +235,131 @@ void tud_suspend_cb(bool remote_wakeup_en) { (void)remote_wakeup_en; s_rumble = 
 // Commands (single characters):
 //   r toggle rumble, 1 rumble on, 0 rumble off, t text/data output,
 //   w save Switch mode, p save PC mode, x leave dev mode, b firmware update drive
+// Line commands for the calibrator page (start with '#', end with a newline):
+//   #G                 send both stick settings
+//   #K <stick> <calibrated> <dead zone> <snap limit> <snap ms> <cx> <cy> <nx0> <ny0> ... <nx7> <ny7>
+//                      use these settings now (positions in 1/64 raw steps; not saved yet)
+//   #W                 save the current stick settings to flash
+//   #S1 / #S0          start / stop the 1000 Hz stick stream
+// Replies start with '%'. Stream lines are
+//   ~<time us, 8 hex>:<per sample: dt/20us, raw SX SY CX CY, corrected SX SY CX CY; 2 hex each>
+#define STREAM_BATCH 16
+static bool s_stream;
+
 static void reboot(void);
+
+static void send_stick_cfg(int i, bool ok) {
+    char line[260];
+    const stick_cfg_t *c = &s_sticks[i].cfg;
+    int n = snprintf(line, sizeof line, "%%{\"s\":%d,\"ok\":%d,\"cfg\":[%d,%d,%d,%d,%d,%d", i, ok,
+                     c->calibrated, c->deadzone, c->snap_limit, c->snap_ms, c->cx, c->cy);
+    for (int k = 0; k < STICK_NOTCHES; k++) {
+        n += snprintf(line + n, sizeof line - n, ",%d,%d", c->nx[k], c->ny[k]);
+    }
+    snprintf(line + n, sizeof line - n, "]}\r\n");
+    tud_cdc_write_str(line);
+}
+
+static bool parse_stick_cfg(const char *p, int *stick, stick_cfg_t *c) {
+    long v[7 + 2 * STICK_NOTCHES];
+    for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+        char *end;
+        v[i] = strtol(p, &end, 10);
+        if (end == p || v[i] < INT16_MIN || v[i] > INT16_MAX) return false;
+        p = end;
+    }
+    for (int i = 0; i < 5; i++) if (v[i] < 0 || v[i] > 255) return false;
+    if (v[0] > 1) return false;
+    *stick = (int)v[0];
+    c->calibrated = (uint8_t)v[1];
+    c->deadzone = (uint8_t)v[2];
+    c->snap_limit = (uint8_t)v[3];
+    c->snap_ms = (uint8_t)v[4];
+    c->cx = (int16_t)v[5];
+    c->cy = (int16_t)v[6];
+    for (int i = 0; i < STICK_NOTCHES; i++) {
+        c->nx[i] = (int16_t)v[7 + 2 * i];
+        c->ny[i] = (int16_t)v[8 + 2 * i];
+    }
+    return true;
+}
+
+static void run_line_command(const char *cmd) {
+    switch (cmd[0]) {
+        case 'G':
+            send_stick_cfg(0, true);
+            send_stick_cfg(1, true);
+            break;
+        case 'K': {
+            int i;
+            stick_cfg_t c;
+            if (parse_stick_cfg(cmd + 1, &i, &c)) send_stick_cfg(i, stick_configure(&s_sticks[i], &c));
+            else tud_cdc_write_str("%{\"ok\":0}\r\n");
+            break;
+        }
+        case 'W':
+            for (int i = 0; i < 2; i++) s_saved.sticks[i] = s_sticks[i].cfg;
+            tud_cdc_write_str(settings_write() ? "%{\"saved\":1}\r\n" : "%{\"saved\":0}\r\n");
+            break;
+        case 'S': s_stream = cmd[1] == '1'; break;
+        default: break;
+    }
+    tud_cdc_write_flush();
+}
+
+// Called after every good read while streaming.
+static void stream_sample(void) {
+    static char line[12 + STREAM_BATCH * 18 + 3];
+    static int count = 0, n = 0;
+    static uint32_t last = 0;
+    const uint32_t now = time_us_32();
+    if (count == 0) n = snprintf(line, sizeof line, "~%08lx:", (unsigned long)now);
+    uint32_t dt = count ? (now - last + 10) / 20 : 0;
+    if (dt > 255) dt = 255;
+    last = now;
+    const uint8_t *g = s_pad.raw;
+    n += snprintf(line + n, sizeof line - n, "%02x%02x%02x%02x%02x%02x%02x%02x%02x", (unsigned)dt,
+                  g[2], g[3], g[4], g[5], s_axes[0], s_axes[1], s_axes[2], s_axes[3]);
+    if (++count < STREAM_BATCH) return;
+    count = 0;
+    if (tud_cdc_write_available() > 1000) {  // leave room for replies and data lines
+        snprintf(line + n, sizeof line - n, "\r\n");
+        tud_cdc_write_str(line);
+        tud_cdc_write_flush();
+    }
+}
 
 static void dev_task(void) {
     static uint32_t last_print = 0;
     static bool text_mode = false;
-    static adapter_mode_t saved_mode = MODE_SWITCH;
-    static bool saved_loaded = false;
-    if (!saved_loaded) {
-        saved_mode = settings_load();
-        saved_loaded = true;
+    static char cmd[220];
+    static int cmd_len = -1;  // -1 = not inside a '#' command
+
+    if (!tud_cdc_connected()) {
+        s_stream = false;
+        cmd_len = -1;
     }
 
     while (tud_cdc_available()) {
         int c = tud_cdc_read_char();
+        if (cmd_len >= 0) {
+            if (c == '\n' || c == '\r') {
+                cmd[cmd_len] = 0;
+                cmd_len = -1;
+                run_line_command(cmd);
+            } else if (cmd_len < (int)sizeof cmd - 1) {
+                cmd[cmd_len++] = (char)c;
+            }
+            continue;
+        }
         switch (c) {
+            case '#': cmd_len = 0; break;
             case 'r': case 'R': s_rumble = !s_rumble; break;
             case '1': s_rumble = true; break;
             case '0': s_rumble = false; break;
             case 't': case 'T': text_mode = !text_mode; break;
-            case 'w': case 'W': saved_mode = MODE_SWITCH; settings_save(saved_mode); break;
-            case 'p': case 'P': saved_mode = MODE_PC; settings_save(saved_mode); break;
+            case 'w': case 'W': save_mode(MODE_SWITCH); break;
+            case 'p': case 'P': save_mode(MODE_PC); break;
             case 'x': case 'X': reboot(); break;
             case 'b': case 'B':
                 gpio_put(PIN_LED_RED, 1);
@@ -235,7 +388,7 @@ static void dev_task(void) {
                  s_pad.connected ? 1 : 0, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7],
                  o[0], o[1], o[2], o[3], o[4], o[5], s_rumble ? 1 : 0,
                  (unsigned long)s_pad.polls_ok, (unsigned long)s_pad.polls_failed,
-                 s_pad.last_poll_us, saved_mode == MODE_PC ? "pc" : "switch");
+                 s_pad.last_poll_us, s_saved.mode == MODE_PC ? "pc" : "switch");
     } else if (!s_pad.connected) {
         snprintf(line, sizeof line,
                  "NO CONTROLLER - check the red data wire, the 1k pull-up and 3.3 V\r\n");
@@ -269,7 +422,7 @@ static void reboot(void) {
 
 static void swap_mode(void) {
     adapter_mode_t next = (g_mode == MODE_SWITCH) ? MODE_PC : MODE_SWITCH;
-    settings_save(next);
+    save_mode(next);
 #if HAVE_BLUE_LED
     for (int i = 0; i < 3; i++) {  // flash the new mode's LED
         set_leds(next == MODE_SWITCH, next == MODE_PC);
@@ -377,7 +530,8 @@ int main(void) {
 
     const bool dev_requested = watchdog_hw->scratch[0] == DEV_MODE_MAGIC;
     watchdog_hw->scratch[0] = 0;
-    g_mode = (dev_requested || !gpio_get(PIN_BUTTON)) ? MODE_DEV : settings_load();
+    settings_load();
+    g_mode = (dev_requested || !gpio_get(PIN_BUTTON)) ? MODE_DEV : (adapter_mode_t)s_saved.mode;
 
     gc_init(PIN_GC_DATA);
     tusb_init();
@@ -389,7 +543,7 @@ int main(void) {
         const uint32_t now = time_us_32();
         bool due;
         if (g_mode == MODE_DEV) {
-            due = (now - last_poll_us >= 5000);  // 200 Hz is plenty for a readout
+            due = (now - last_poll_us >= (s_stream ? 1000u : 5000u));  // 200 Hz is plenty for a readout
         } else if (tud_mounted() && !tud_suspended()) {
             due = tud_hid_ready() && (now - last_poll_us >= 900);  // ~1000 Hz
         } else {
@@ -398,7 +552,10 @@ int main(void) {
 
         if (due) {
             last_poll_us = now;
-            gc_update(&s_pad, s_rumble && g_mode != MODE_PC);
+            if (gc_update(&s_pad, s_rumble && g_mode != MODE_PC)) {
+                correct_sticks();
+                if (g_mode == MODE_DEV && s_stream) stream_sample();
+            }
             if (g_mode != MODE_DEV && tud_hid_ready()) {
                 if (g_mode == MODE_SWITCH) send_switch_report();
                 else send_pc_report();
